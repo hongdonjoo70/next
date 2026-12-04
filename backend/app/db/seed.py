@@ -28,10 +28,10 @@ DEFAULT_SERVICES = [
     },
     {
         "slug": "app-03",
-        "name": "AI Service 03",
-        "description": "추후 AI 서비스 연결 예정 (아이콘 슬롯 03)",
-        "icon_key": "FileText",
-        "badge_color": "violet",
+        "name": "AI Service 03 · 주식 정보 30초 체크",
+        "description": "리딩방·커뮤니티 주식 정보를 주장별로 DART·주가와 대조하고 판단을 훈련합니다",
+        "icon_key": "BarChart",
+        "badge_color": "rose",
         "route_path": "/apps/app-03",
         "is_active": True,
         "default_order": 3,
@@ -128,6 +128,13 @@ def seed_initial_data(db: Session) -> None:
             db.add(AIService(**svc_data))
         elif svc_data["slug"] == "app-01" and existing.icon_key == "Layers":
             # Upgrade previously seeded placeholder slot 01 to AI Story Tree Builder
+            existing.name = svc_data["name"]
+            existing.description = svc_data["description"]
+            existing.icon_key = svc_data["icon_key"]
+            existing.badge_color = svc_data["badge_color"]
+            db.add(existing)
+        elif svc_data["slug"] == "app-03" and existing.icon_key == "FileText":
+            # Upgrade previously seeded placeholder slot 03 to 주식 정보 30초 체크 (stock-check)
             existing.name = svc_data["name"]
             existing.description = svc_data["description"]
             existing.icon_key = svc_data["icon_key"]
