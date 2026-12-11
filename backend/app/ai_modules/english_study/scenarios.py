@@ -58,21 +58,21 @@ ENGLISH_STUDY_LOCATIONS: list[dict[str, Any]] = [
         "name_ko": "버스정류장",
         "name_en": "Bus Stop",
         "emoji": "🚏",
-        "default_partner_role": "Helpful Local Commuter at the Bus Stop",
+        "default_partner_role": "Bus Stop Staff / Local Commuter",
         "situations": [
             {
                 "id": "bus_stop_1",
                 "title_ko": "버스 번호·노선 묻기",
                 "title_en": "Asking which bus number goes to your destination",
-                "partner_role": "Local Commuter",
-                "description_ko": "정류장 노선도를 보다가 현지인에게 목적지까지 가는 버스 번호를 물어봅니다.",
+                "partner_role": "Ticket Seller",
+                "description_ko": "정류장 매표소에서 티켓판매원에게 목적지까지 가는 버스 번호와 노선을 물어봅니다.",
             },
             {
                 "id": "bus_stop_2",
                 "title_ko": "교통카드·현금 결제",
                 "title_en": "Asking about transit cards, top-up locations, and cash fares",
-                "partner_role": "Transit Info Staff / Local Commuter",
-                "description_ko": "버스 요금 결제 방식과 근처에서 교통카드를 살 수 있는 곳을 물어봅니다.",
+                "partner_role": "Transit Info Staff",
+                "description_ko": "정류장 안내 직원에게 버스 요금 결제 방식과 근처에서 교통카드를 살 수 있는 곳을 물어봅니다.",
             },
             {
                 "id": "bus_stop_3",
@@ -442,8 +442,8 @@ ENGLISH_STUDY_LOCATIONS: list[dict[str, Any]] = [
                 "id": "bus_4",
                 "title_ko": "정류장 지나쳤을 때",
                 "title_en": "Asking what to do after accidentally missing your bus stop",
-                "partner_role": "City Bus Driver / Fellow Passenger",
-                "description_ko": "내릴 정류장을 지나쳤을 때 다음 정류장에서 돌아가는 방법을 물어봅니다.",
+                "partner_role": "City Bus Driver",
+                "description_ko": "내릴 정류장을 지나쳤을 때 기사님께 다음 정류장에서 돌아가는 방법을 물어봅니다.",
             },
             {
                 "id": "bus_5",
@@ -727,8 +727,8 @@ ENGLISH_STUDY_LOCATIONS: list[dict[str, Any]] = [
                 "id": "park_1",
                 "title_ko": "벤치 양해·산책로 묻기",
                 "title_en": "Asking to share a bench and checking park trails or restroom locations",
-                "partner_role": "Friendly Local Park Visitor",
-                "description_ko": "공원에서 쉬고 있는 현지인에게 옆자리에 앉아도 되는지 묻고 호수 산책로와 화장실 방향을 확인합니다.",
+                "partner_role": "Friendly Local at the Park",
+                "description_ko": "공원에 있는 현지인에게 벤치 옆자리에 앉아도 되는지 묻고 호수 산책로와 화장실 방향을 확인합니다.",
             },
             {
                 "id": "park_2",
@@ -1079,7 +1079,7 @@ ENGLISH_STUDY_LOCATIONS: list[dict[str, Any]] = [
         "name_en": "Custom Location",
         "emoji": "✨",
         "is_custom": True,
-        "default_partner_role": "Friendly Local Conversation Partner",
+        "default_partner_role": "Local Staff / Host at the Location",
         "situations": [
             {
                 "id": "custom_1",

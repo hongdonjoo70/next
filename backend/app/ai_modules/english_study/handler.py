@@ -75,7 +75,7 @@ _SITUATION_SCENE_URLS: dict[str, str] = {
     "airport_5": "/english-scenes/airport_dutyfree.jpg",
     "airport_6": "/english-scenes/airport_date.jpg",
     # Bus Stop
-    "bus_stop_1": "/english-scenes/bus_stop_arrivals.jpg",
+    "bus_stop_1": "/english-scenes/bus_stop_tickets.jpg",
     "bus_stop_2": "/english-scenes/bus_stop_tickets.jpg",
     "bus_stop_3": "/english-scenes/bus_stop_arrivals.jpg",
     "bus_stop_4": "/english-scenes/bus_stop_arrivals.jpg",
@@ -800,6 +800,41 @@ def _evaluate_english_mock(
     }
 
 
+_SPECIAL_PEER_ROLE_KEYWORDS = ("date partner", "fellow ", "friend", "seatmate")
+
+
+def _resolve_partner_role(
+    location_id: str,
+    location_name_en: str,
+    raw_role: Optional[str],
+) -> str:
+    cleaned = str(raw_role or "").strip()
+    if cleaned and cleaned.lower() not in ("conversation partner", "local partner"):
+        return cleaned
+    loc_meta = LOCATIONS_BY_ID.get(location_id)
+    if loc_meta and location_id != "custom":
+        return str(loc_meta.get("default_partner_role") or f"Staff / Local at {location_name_en}")
+    return f"Local Staff / Host at {location_name_en}"
+
+
+def _build_role_boundary_instruction(
+    partner_role: str,
+    location_name_en: str,
+    location_name_ko: str,
+) -> str:
+    lower_role = (partner_role or "").lower()
+    if any(kw in lower_role for kw in _SPECIAL_PEER_ROLE_KEYWORDS):
+        return (
+            f"Roleplay as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+            "interacting naturally with the learner."
+        )
+    return (
+        f"DEFAULT ROLE RULE: The learner is a visitor/customer arriving at '{location_name_en}' ({location_name_ko}). "
+        f"You MUST roleplay as '{partner_role}' — the person who originally works at or belongs to '{location_name_en}' — "
+        "welcoming, informing, or assisting the visitor. Never switch roles to act like a visitor yourself."
+    )
+
+
 def _build_mock_opening(
     location_name_en: str,
     situation_en: str,
@@ -1046,6 +1081,9 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                             "You are an English conversation curriculum designer. "
                             "Generate 4 fresh, realistic, everyday English speaking situations for the given location. "
                             "Do NOT duplicate any existing situations. "
+                            "DEFAULT ROLE RULE: Unless the prompt explicitly asks for a special relationship (like a date), "
+                            "ALWAYS set 'partner_role' to the person who originally works at or belongs to that location "
+                            "(e.g. Staff, Clerk, Ticket Seller, Host, Doctor, Local Resident) conversing with the learner as a visitor. "
                             "Return ONLY a valid JSON array of objects, each with keys: "
                             '"title_ko" (very short Korean title, 8-15 Korean characters max so it fits on one line), "title_en" (concise English title), '
                             '"partner_role" (English role of the AI conversation partner, e.g. Barista, Hotel Clerk), '
@@ -1118,7 +1156,9 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
         situation = payload.get("situation") or {}
         situation_ko = str(situation.get("title_ko") or "").strip()
         situation_en = str(situation.get("title_en") or situation_ko).strip()
-        partner_role = str(situation.get("partner_role") or loc_meta["default_partner_role"]).strip()
+        partner_role = _resolve_partner_role(
+            location_id, location_name_en, situation.get("partner_role")
+        )
         description_ko = str(situation.get("description_ko") or "").strip()
         if not situation_ko and not situation_en:
             raise HTTPException(
@@ -1142,6 +1182,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                             "content": (
                                 f"You are roleplaying as a '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
                                 "to help a Korean learner practice real-life spoken English.\n"
+                                f"{_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko)}\n"
                                 f"Scenario: {situation_en} ({situation_ko}). {description_ko}\n"
                                 f"Learner name: {learner_name or 'Guest'}.\n"
                                 f"Difficulty level ({diff_meta['id']}): {diff_meta['guide_en']}\n"
@@ -1275,12 +1316,15 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 detail="적용할 특별 상황을 입력해 주세요.",
             )
         location = payload.get("location") or {}
+        location_id = str(location.get("id") or "custom").strip()
         location_name_ko = str(location.get("name_ko") or "지정 장소").strip()
         location_name_en = str(location.get("name_en") or location_name_ko).strip()
         situation = payload.get("situation") or {}
         situation_ko = str(situation.get("title_ko") or "").strip()
         situation_en = str(situation.get("title_en") or situation_ko).strip()
-        partner_role = str(situation.get("partner_role") or "Conversation Partner").strip()
+        partner_role = _resolve_partner_role(
+            location_id, location_name_en, situation.get("partner_role")
+        )
         diff_id = str(payload.get("difficulty") or "intermediate").strip().lower()
         diff_meta = _DIFFICULTY_MAP.get(diff_id, _DIFFICULTY_MAP["intermediate"])
         history = payload.get("history") or []
@@ -1293,6 +1337,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             sys_prompt = (
                 f"You are roleplaying in character as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
                 f"for the scenario: {situation_en} ({situation_ko}).\n"
+                f"{_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko)}\n"
                 f"Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
                 f'NEW UNEXPECTED SPECIAL CONDITION JUST HAPPENED: "{special_condition}"\n'
                 "Naturally inform the learner in character about this unexpected situation (2-3 polite, realistic English sentences) "
@@ -1371,12 +1416,15 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             )
 
         location = payload.get("location") or {}
+        location_id = str(location.get("id") or "custom").strip()
         location_name_ko = str(location.get("name_ko") or "지정 장소").strip()
         location_name_en = str(location.get("name_en") or location_name_ko).strip()
         situation = payload.get("situation") or {}
         situation_ko = str(situation.get("title_ko") or "").strip()
         situation_en = str(situation.get("title_en") or situation_ko).strip()
-        partner_role = str(situation.get("partner_role") or "Conversation Partner").strip()
+        partner_role = _resolve_partner_role(
+            location_id, location_name_en, situation.get("partner_role")
+        )
         description_ko = str(situation.get("description_ko") or "").strip()
         diff_id = str(payload.get("difficulty") or "intermediate").strip().lower()
         diff_meta = _DIFFICULTY_MAP.get(diff_id, _DIFFICULTY_MAP["intermediate"])
@@ -1418,6 +1466,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 '     * NEVER write a reply to your own next question or a follow-up turn inside "alternative_expressions"!\n\n'
                 f"2. ROLEPLAY PARTNER (GENERATE AFTER EVALUATING): Act naturally in character as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
                 f"for the scenario: {situation_en} ({situation_ko}). {description_ko}\n"
+                f"   {_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko)}\n"
                 f"   Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
                 f"{special_cond_block}"
                 "   Keep your in-character reply concise (2-3 natural English sentences) and keep the conversation flowing.\n"

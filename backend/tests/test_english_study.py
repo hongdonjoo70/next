@@ -507,3 +507,77 @@ def test_english_study_review_notes_save_and_filter_within_7_days(client, tmp_pa
         assert "Could I have a medium-rare steak, please?" in sentences
     finally:
         reset_english_study_engine()
+
+
+def test_bus_stop_1_starts_with_ticket_seller(client):
+    headers = _register_and_login(client, "bus_ticket_user")
+
+    init_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "init"},
+        headers=headers,
+    )
+    assert init_res.status_code == 200
+    locations = {loc["id"]: loc for loc in init_res.json()["result"]["locations"]}
+    bus_stop_1 = next(
+        s for s in locations["bus_stop"]["situations"] if s["id"] == "bus_stop_1"
+    )
+    assert bus_stop_1["title_ko"] == "버스 번호·노선 묻기"
+    assert bus_stop_1["partner_role"] == "Ticket Seller"
+    assert "티켓판매원" in bus_stop_1["description_ko"]
+
+    start_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "bus_stop",
+            "situation": bus_stop_1,
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert start_res.status_code == 200
+    result = start_res.json()["result"]
+    assert result["situation"]["partner_role"] == "Ticket Seller"
+    assert result["preset_scene_url"] == "/english-scenes/bus_stop_tickets.jpg"
+    assert "Ticket Seller" in result["opening_message"]["text"]
+
+
+def test_default_partner_role_is_location_resident_or_staff(client):
+    headers = _register_and_login(client, "resident_role_user")
+
+    init_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "init"},
+        headers=headers,
+    )
+    assert init_res.status_code == 200
+    for loc in init_res.json()["result"]["locations"]:
+        assert "park visitor" not in loc["default_partner_role"].lower()
+        for sit in loc["situations"]:
+            assert "park visitor" not in sit["partner_role"].lower()
+    locs_by_id = {loc["id"]: loc for loc in init_res.json()["result"]["locations"]}
+    park_1 = next(s for s in locs_by_id["park"]["situations"] if s["id"] == "park_1")
+    assert park_1["partner_role"] == "Friendly Local at the Park"
+    assert locs_by_id["custom"]["default_partner_role"] == "Local Staff / Host at the Location"
+
+    # Custom location without explicit partner_role defaults to local staff/host at that place
+    custom_start = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "custom",
+            "custom_location_name": "Bakery",
+            "situation": {
+                "id": "user_custom_1",
+                "title_ko": "빵 추천 묻기",
+                "title_en": "Asking for bread recommendations",
+            },
+            "difficulty": "beginner",
+        },
+        headers=headers,
+    )
+    assert custom_start.status_code == 200
+    custom_res = custom_start.json()["result"]
+    assert custom_res["situation"]["partner_role"] == "Local Staff / Host at Bakery"
+    assert "Local Staff / Host at Bakery" in custom_res["opening_message"]["text"]

@@ -225,7 +225,7 @@ export default function EnglishStudyApp({ service }) {
       partner_role:
         customPartnerRole.trim() ||
         currentLocation.default_partner_role ||
-        'Conversation Partner',
+        'Local Staff / Host at the Location',
       description_ko: '사용자가 직접 설정한 실전 영어 대화 상황입니다.',
       is_custom_situation: true,
     };
