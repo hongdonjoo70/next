@@ -1,4 +1,5 @@
 import json
+import random
 import re
 import uuid
 from datetime import datetime, timezone
@@ -6,6 +7,12 @@ from typing import Any, Optional
 
 from fastapi import HTTPException, status
 
+from app.ai_modules.english_study.db import (
+    count_recent_review_notes,
+    delete_review_note,
+    get_recent_review_notes,
+    save_review_note,
+)
 from app.ai_modules.english_study.scenarios import (
     ENGLISH_STUDY_LOCATIONS,
     LOCATIONS_BY_ID,
@@ -53,6 +60,10 @@ _LOCATION_DEFAULT_SCENE_URLS: dict[str, str] = {
     "park": "/english-scenes/park_stroll.jpg",
     "supermarket": "/english-scenes/supermarket_aisle.jpg",
     "department_store": "/english-scenes/department_store_fashion.jpg",
+    "hospital": "/english-scenes/hospital_reception.jpg",
+    "pharmacy": "/english-scenes/pharmacy_prescription.jpg",
+    "car_rental": "/english-scenes/car_rental_pickup.jpg",
+    "real_estate": "/english-scenes/real_estate_consult.jpg",
 }
 
 _SITUATION_SCENE_URLS: dict[str, str] = {
@@ -174,6 +185,34 @@ _SITUATION_SCENE_URLS: dict[str, str] = {
     "department_store_4": "/english-scenes/department_store_lobby.jpg",
     "department_store_5": "/english-scenes/department_store_lobby.jpg",
     "department_store_6": "/english-scenes/department_store_date.jpg",
+    # Hospital / Clinic
+    "hospital_1": "/english-scenes/hospital_reception.jpg",
+    "hospital_2": "/english-scenes/hospital_doctor.jpg",
+    "hospital_3": "/english-scenes/hospital_doctor.jpg",
+    "hospital_4": "/english-scenes/hospital_doctor.jpg",
+    "hospital_5": "/english-scenes/hospital_billing.jpg",
+    "hospital_6": "/english-scenes/hospital_date.jpg",
+    # Pharmacy
+    "pharmacy_1": "/english-scenes/pharmacy_prescription.jpg",
+    "pharmacy_2": "/english-scenes/pharmacy_otc.jpg",
+    "pharmacy_3": "/english-scenes/pharmacy_pickup.jpg",
+    "pharmacy_4": "/english-scenes/pharmacy_otc.jpg",
+    "pharmacy_5": "/english-scenes/pharmacy_otc.jpg",
+    "pharmacy_6": "/english-scenes/pharmacy_date.jpg",
+    # Car Rental
+    "car_rental_1": "/english-scenes/car_rental_pickup.jpg",
+    "car_rental_2": "/english-scenes/car_rental_pickup.jpg",
+    "car_rental_3": "/english-scenes/car_rental_pickup.jpg",
+    "car_rental_4": "/english-scenes/car_rental_roadside.jpg",
+    "car_rental_5": "/english-scenes/car_rental_return.jpg",
+    "car_rental_6": "/english-scenes/car_rental_date.jpg",
+    # Real Estate
+    "real_estate_1": "/english-scenes/real_estate_consult.jpg",
+    "real_estate_2": "/english-scenes/real_estate_consult.jpg",
+    "real_estate_3": "/english-scenes/real_estate_contract.jpg",
+    "real_estate_4": "/english-scenes/real_estate_contract.jpg",
+    "real_estate_5": "/english-scenes/real_estate_contract.jpg",
+    "real_estate_6": "/english-scenes/real_estate_date.jpg",
 }
 
 _DATE_SCENE_BY_LOCATION: dict[str, str] = {
@@ -194,8 +233,127 @@ _DATE_SCENE_BY_LOCATION: dict[str, str] = {
     "park": "/english-scenes/park_date.jpg",
     "supermarket": "/english-scenes/supermarket_date.jpg",
     "department_store": "/english-scenes/department_store_date.jpg",
+    "hospital": "/english-scenes/hospital_date.jpg",
+    "pharmacy": "/english-scenes/pharmacy_date.jpg",
+    "car_rental": "/english-scenes/car_rental_date.jpg",
+    "real_estate": "/english-scenes/real_estate_date.jpg",
 }
 _DATE_KEYWORDS = ("데이트", "이성친구", "커플", "연인", "date partner", "romantic", "couple", "on a date", "dinner date", "movie date", "picnic date")
+
+# Location-tailored 1-click special twist presets for mid-conversation updates
+SPECIAL_CONDITION_PRESETS: dict[str, list[str]] = {
+    "movie_theater": [
+        "원하는 상영 회차 표가 모두 매진됨",
+        "2자리를 요청했지만 연속된 좌석이 없음",
+        "자막 없는 원어 상영(또는 3D 전용관)만 남아 있음",
+        "원하는 팝콘 맛이 품절이고 카드 단말기가 일시 오류임",
+    ],
+    "airport": [
+        "창가·복도 좌석이 모두 마감되고 중간 좌석만 남음",
+        "위탁 수하물 무게 초과로 추가 요금이 발생함",
+        "탑승 예정 항공편이 기상 악화로 3시간 지연됨",
+    ],
+    "restaurant": [
+        "주문한 시그니처 메뉴가 방금 품절됨",
+        "창가 자리가 만석이라 30분 이상 대기해야 함",
+        "알레르기 재료 제거가 불가능한 메뉴라 대체 메뉴를 골라야 함",
+    ],
+    "hotel": [
+        "예약한 트윈룸이 만실이라 킹베드 룸만 남아 있음",
+        "레이트 체크아웃이 불가능하고 짐 보관만 가능함",
+        "객실 에어컨 수리가 내일 오전에야 가능해 방을 옮겨야 함",
+    ],
+    "pub_bar": [
+        "주문한 생맥주·시그니처 칵테일이 방금 소진됨",
+        "신분증 원본이 없으면 주류 판매가 불가능함",
+        "라스트 오더가 10분 남아 주문을 서둘러야 함",
+    ],
+    "bus_stop": [
+        "가려던 직행 버스가 도로 공사로 우회 운행 중임",
+        "현금 탑승이 불가능하고 교통카드·앱 결제만 가능함",
+        "막차가 방금 떠나 다른 노선으로 환승해야 함",
+    ],
+    "taxi_stand": [
+        "대형(밴) 택시가 현재 모두 배차 중이라 20분 대기해야 함",
+        "카드 단말기가 고장 나 현금 결제만 가능한 택시임",
+        "목적지 주변 행사로 차량 통제가 있어 근처에서 내려야 함",
+    ],
+    "directions": [
+        "가려던 지하철역 출구가 공사로 폐쇄되어 우회해야 함",
+        "목적지 카페가 오늘 임시 휴무라 근처 대안을 찾아야 함",
+        "갑자기 비가 쏟아져 실내 이동 경로를 찾아야 함",
+    ],
+    "tourist_spot": [
+        "오늘 입장권이 현장 매진되어 다음 시간대만 예약 가능함",
+        "내부 수리로 주요 전시관 일부가 출입 제한됨",
+        "물품보관함이 모두 만실이라 다른 보관 방법을 찾아야 함",
+    ],
+    "bus": [
+        "교통카드 잔액이 부족해 결제가 거절됨",
+        "목적지 정류장을 이미 한 정거장 지나쳐 버림",
+        "갑작스런 교통 체증으로 도착이 크게 지연됨",
+    ],
+    "taxi": [
+        "고속도로 정체로 유료도로 우회 여부를 급히 결정해야 함",
+        "현금 거스름돈이 부족해 카드 결제나 잔돈 조율이 필요함",
+        "목적지 건물 앞이 일방통행이라 건너편에 정차해야 함",
+    ],
+    "airplane": [
+        "원하던 기내식 메뉴가 소진되어 다른 메뉴만 남아 있음",
+        "기내 선반 공간이 가득 차서 다른 구역에 짐을 넣어야 함",
+        "착륙 지연으로 다음 환승 시간이 매우 촉박해짐",
+    ],
+    "amusement_park": [
+        "타려던 인기 놀이기구가 안전 점검으로 일시 중단됨",
+        "패스트패스가 모두 매진되어 일반 대기 줄만 가능함",
+        "갑작스런 소나기로 야외 퍼레이드가 취소·연기됨",
+    ],
+    "gym": [
+        "원하던 그룹 수업이 정원 마감되어 대기자 등록만 가능함",
+        "일일 락커 키가 모두 대여 중이라 잠시 기다려야 함",
+        "사용하려던 기구가 점검 중이라 대체 운동을 찾아야 함",
+    ],
+    "park": [
+        "대여용 일반 자전거가 모두 나가고 2인용 자전거만 남음",
+        "푸드트럭 인기 메뉴가 품절이고 현금만 가능함",
+        "갑자기 비가 와서 보트 운영이 중단됨",
+    ],
+    "supermarket": [
+        "찾던 상품이 품절이라 대체 브랜드를 골라야 함",
+        "1+1 행사가 멤버십 회원에게만 적용됨",
+        "셀프 계산대 바코드 인식 오류로 직원 확인이 필요함",
+    ],
+    "department_store": [
+        "원하는 사이즈가 품절이고 다른 지점에만 재고 있음",
+        "할인 행사가 어제 종료되어 정가 구매만 가능함",
+        "택스 리펀 최소 금액이 조금 부족해 추가 구매가 필요함",
+    ],
+    "hospital": [
+        "예약 없이 방문해 대기 시간이 1시간 이상 걸림",
+        "해외 여행자 보험 직접 청구가 안 되어 영문 서류를 따로 발급받아야 함",
+        "알레르기가 있는 약 성분이 있어 대체 처방이 필요함",
+    ],
+    "pharmacy": [
+        "원하던 브랜드 감기약이 품절이라 같은 성분의 대체 약을 골라야 함",
+        "해외 처방전은 현지 의사 재처방이 필요해 일반의약품만 가능함",
+        "복용 중인 다른 약과 함께 먹으면 안 되는 성분이 포함되어 있음",
+    ],
+    "car_rental": [
+        "예약한 소형차가 모두 출고되어 추가 비용이 있는 SUV만 남아 있음",
+        "국제운전면허증과 함께 실물 신용카드(체크카드 불가)가 필요함",
+        "차량 반납 직전 주유를 못 해 주유 수수료 정산을 상의해야 함",
+    ],
+    "real_estate": [
+        "마음에 든 집이 방금 다른 신청자에게 선점되어 대기해야 함",
+        "반려동물 동반 시 추가 보증금과 월 관리비가 발생함",
+        "입주 희망일보다 2주 늦게 입주가 가능해 일정을 조율해야 함",
+    ],
+    "custom": [
+        "원하는 상품이나 자리가 방금 매진·품절됨",
+        "예약 시간이나 조건에 예상치 못한 변경이 생김",
+        "카드 결제가 일시 불가해 다른 결제 방법을 찾아야 함",
+    ],
+}
 
 _LOCATION_KEYWORD_SCENES: dict[str, list[tuple[tuple[str, ...], str]]] = {
     "airport": [
@@ -258,6 +416,21 @@ _LOCATION_KEYWORD_SCENES: dict[str, list[tuple[tuple[str, ...], str]]] = {
     "department_store": [
         (("데이트", "이성친구", "커플", "기념일", "date", "couple", "partner", "romantic"), "/english-scenes/department_store_date.jpg"),
         (("화장품", "향수", "테스터", "샘플", "안내", "층", "택스", "면세", "푸드", "디저트", "보냉", "cosmetic", "perfume", "beauty", "tax refund", "concierge", "directory", "dessert", "food hall"), "/english-scenes/department_store_lobby.jpg"),
+    ],
+    "hospital": [
+        (("진단서", "영수증", "수납", "처방전", "결제", "billing", "receipt", "certificate", "prescription", "cashier"), "/english-scenes/hospital_billing.jpg"),
+        (("감기", "발열", "복통", "알레르기", "증상", "진료", "상처", "발목", "치료", "의사", "doctor", "symptom", "fever", "pain", "allergy", "injury", "sprain"), "/english-scenes/hospital_doctor.jpg"),
+    ],
+    "pharmacy": [
+        (("복용", "졸음", "부작용", "결제", "수령", "dosage", "drowsy", "side effect", "pick up"), "/english-scenes/pharmacy_pickup.jpg"),
+        (("감기약", "진통제", "소화제", "밴드", "연고", "알레르기", "비타민", "추천", "cold", "painkiller", "bandage", "ointment", "allergy", "vitamin", "otc"), "/english-scenes/pharmacy_otc.jpg"),
+    ],
+    "car_rental": [
+        (("고장", "흠집", "경고등", "펑크", "사고", "출동", "scratch", "flat tire", "warning", "breakdown", "roadside"), "/english-scenes/car_rental_roadside.jpg"),
+        (("반납", "연장", "타지점", "return", "drop-off", "extend", "key drop"), "/english-scenes/car_rental_return.jpg"),
+    ],
+    "real_estate": [
+        (("계약", "협상", "월세", "보증금", "관리비", "수리", "퇴거", "반려동물", "lease", "contract", "rent", "deposit", "repair", "negotiate"), "/english-scenes/real_estate_contract.jpg"),
     ],
 }
 
@@ -555,24 +728,75 @@ def _evaluate_english_mock(
             "praise_ko": "",
         }
 
+    # Build contextual paraphrases of what the learner actually just said (never a reply to the next question)
+    core = raw.rstrip(".!?").strip()
+    lower_core = core.lower()
+    if lower_core.startswith(("could i have ", "can i have ", "may i have ")):
+        rest = re.sub(r"^(?:could|can|may)\s+i\s+have\s+", "", core, flags=re.IGNORECASE).strip()
+        rest_clean = re.sub(r",?\s*please$", "", rest, flags=re.IGNORECASE).strip()
+        alt_exprs = [
+            {
+                "en": f"I'd like {rest_clean}, please.",
+                "ko": "방금 요청하신 내용을 조금 더 부드럽고 자연스럽게 말하는 표현이에요.",
+                "nuance": "부드러운 요청",
+            },
+            {
+                "en": f"Would it be possible to get {rest_clean}?",
+                "ko": "같은 요청을 한층 더 정중하게 표현한 문장이에요.",
+                "nuance": "더 정중한 표현",
+            },
+        ]
+    elif lower_core.startswith(("could i ", "can i ", "may i ")):
+        rest = re.sub(r"^(?:could|can|may)\s+i\s+", "", core, flags=re.IGNORECASE).strip()
+        rest_clean = re.sub(r",?\s*please$", "", rest, flags=re.IGNORECASE).strip()
+        alt_exprs = [
+            {
+                "en": f"Would it be possible for me to {rest_clean}?",
+                "ko": "방금 하신 요청을 좀 더 격식 있고 정중하게 바꾼 표현이에요.",
+                "nuance": "더 정중한 표현",
+            },
+            {
+                "en": f"I was wondering if I could {rest_clean}.",
+                "ko": "원어민들이 일상에서 아주 자주 쓰는 부드러운 요청 표현이에요.",
+                "nuance": "원어민 회화체",
+            },
+        ]
+    elif lower_core.startswith(("i'd like ", "i would like ", "i want ")):
+        rest = re.sub(r"^(?:i'd\s+like|i\s+would\s+like|i\s+want)\s+", "", core, flags=re.IGNORECASE).strip()
+        rest_clean = re.sub(r",?\s*please$", "", rest, flags=re.IGNORECASE).strip()
+        alt_exprs = [
+            {
+                "en": f"Could I possibly get {rest_clean}, please?",
+                "ko": "방금 말씀하신 희망 사항을 정중한 질문 형태로 바꾼 표현이에요.",
+                "nuance": "정중한 질문형",
+            },
+            {
+                "en": f"I'll go with {rest_clean}, please.",
+                "ko": "현장에서 자연스럽게 선택·주문할 때 자주 쓰는 원어민 표현이에요.",
+                "nuance": "원어민 회화체",
+            },
+        ]
+    else:
+        alt_exprs = [
+            {
+                "en": f"Actually, {core[0].lower() + core[1:] if len(core) > 1 else core}.",
+                "ko": "방금 말씀하신 문장 앞에 'Actually'를 넣어 회화감을 살린 표현이에요.",
+                "nuance": "자연스러운 회화체",
+            },
+            {
+                "en": f"Just to let you know, {core[0].lower() + core[1:] if len(core) > 1 else core}.",
+                "ko": "같은 뜻을 상대방에게 부드럽게 전달할 때 쓰기 좋은 표현이에요.",
+                "nuance": "부드러운 전달",
+            },
+        ]
+
     return {
         "is_natural": True,
         "detected_issue_ko": "",
         "natural_examples": [],
         "explanation_ko": "",
         "praise_ko": f"{location_name_en} 상황에 딱 맞는 자연스러운 영어 문장입니다!",
-        "alternative_expressions": [
-            {
-                "en": "Would it be possible to help me with that, please?",
-                "ko": "혹시 그 부분 좀 도와주실 수 있을까요?",
-                "nuance": "더 정중한 표현",
-            },
-            {
-                "en": "I'd really appreciate it if you could check that for me.",
-                "ko": "확인해 주시면 정말 감사하겠습니다.",
-                "nuance": "원어민 회화체",
-            },
-        ],
+        "alternative_expressions": alt_exprs,
     }
 
 
@@ -623,7 +847,41 @@ def _build_mock_turn_reply(
     partner_role: str,
     user_message: str,
     turn_number: int,
+    special_condition: str = "",
 ) -> dict[str, Any]:
+    if special_condition:
+        reply = (
+            f"I'm really sorry, but I just checked for you — there's an unexpected issue ({special_condition}). "
+            "Would you like to look at an alternative option instead?"
+        )
+        ko = (
+            f"정말 죄송하지만 방금 확인해 보니 예상치 못한 상황이 생겼습니다({special_condition}). "
+            "대신 다른 대안을 함께 살펴보실래요?"
+        )
+        recommended = [
+            {
+                "en": "Oh, I see! What other options do you have available?",
+                "ko": "아, 그렇군요! 대신 가능한 다른 선택지가 있을까요?",
+                "nuance": "대안 문의하기",
+            },
+            {
+                "en": "That's a bit unfortunate — is there a later time or another spot?",
+                "ko": "조금 아쉽네요, 더 늦은 시간이나 다른 자리는 있을까요?",
+                "nuance": "시간/자리 변경 요청",
+            },
+            {
+                "en": "No problem, could you recommend the closest alternative?",
+                "ko": "괜찮아요, 가장 비슷한 대안을 추천해 주실 수 있을까요?",
+                "nuance": "부드러운 대처",
+            },
+        ]
+        return {
+            "reply": reply,
+            "korean_translation": ko,
+            "suggested_replies": [e["en"] for e in recommended[:3]],
+            "recommended_expressions": recommended,
+        }
+
     if turn_number <= 1:
         reply = (
             f"Of course, I'd be happy to help you with that here at the {location_name_en}! "
@@ -720,6 +978,30 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             "locations": ENGLISH_STUDY_LOCATIONS,
             "difficulties": DIFFICULTY_LEVELS,
             "learner_name": learner_name,
+            "review_count_7d": count_recent_review_notes(user_id, days=7),
+            **_model_info_dict(client),
+        }
+
+    if action == "get_review_items":
+        days = int(payload.get("days") or 7)
+        days = max(1, min(30, days))
+        items = get_recent_review_notes(user_id, days=days)
+        random.shuffle(items)
+        return {
+            "action": "get_review_items",
+            "items": items,
+            "count": len(items),
+            "window_days": days,
+            **_model_info_dict(client),
+        }
+
+    if action == "delete_review_item":
+        note_id = int(payload.get("note_id") or 0)
+        deleted = delete_review_note(user_id, note_id) if note_id > 0 else False
+        return {
+            "action": "delete_review_item",
+            "deleted": deleted,
+            "review_count_7d": count_recent_review_notes(user_id, days=7),
             **_model_info_dict(client),
         }
 
@@ -765,7 +1047,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                             "Generate 4 fresh, realistic, everyday English speaking situations for the given location. "
                             "Do NOT duplicate any existing situations. "
                             "Return ONLY a valid JSON array of objects, each with keys: "
-                            '"title_ko" (concise Korean title), "title_en" (concise English title), '
+                            '"title_ko" (very short Korean title, 8-15 Korean characters max so it fits on one line), "title_en" (concise English title), '
                             '"partner_role" (English role of the AI conversation partner, e.g. Barista, Hotel Clerk), '
                             '"description_ko" (1 concise Korean sentence describing the scenario).'
                         ),
@@ -940,6 +1222,9 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             "difficulty": diff_meta["id"],
             "preset_scene_url": preset_scene_url,
             "requires_ai_scene_image": is_custom_location,
+            "special_condition_presets": SPECIAL_CONDITION_PRESETS.get(
+                location_id, SPECIAL_CONDITION_PRESETS["custom"]
+            ),
             "opening_message": opening_msg,
             "suggested_replies": opening.get("suggested_replies") or [],
             "recommended_expressions": opening.get("recommended_expressions") or [],
@@ -982,6 +1267,101 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             **_model_info_dict(client),
         }
 
+    if action == "apply_special_condition":
+        special_condition = str(payload.get("special_condition") or "").strip()[:240]
+        if not special_condition:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="적용할 특별 상황을 입력해 주세요.",
+            )
+        location = payload.get("location") or {}
+        location_name_ko = str(location.get("name_ko") or "지정 장소").strip()
+        location_name_en = str(location.get("name_en") or location_name_ko).strip()
+        situation = payload.get("situation") or {}
+        situation_ko = str(situation.get("title_ko") or "").strip()
+        situation_en = str(situation.get("title_en") or situation_ko).strip()
+        partner_role = str(situation.get("partner_role") or "Conversation Partner").strip()
+        diff_id = str(payload.get("difficulty") or "intermediate").strip().lower()
+        diff_meta = _DIFFICULTY_MAP.get(diff_id, _DIFFICULTY_MAP["intermediate"])
+        history = payload.get("history") or []
+
+        if settings.OPENAI_MOCK_MODE:
+            turn_res = _build_mock_turn_reply(
+                location_name_en, partner_role, "", 1, special_condition=special_condition
+            )
+        else:
+            sys_prompt = (
+                f"You are roleplaying in character as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+                f"for the scenario: {situation_en} ({situation_ko}).\n"
+                f"Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
+                f'NEW UNEXPECTED SPECIAL CONDITION JUST HAPPENED: "{special_condition}"\n'
+                "Naturally inform the learner in character about this unexpected situation (2-3 polite, realistic English sentences) "
+                "and ask how they would like to proceed or offer realistic alternatives.\n"
+                "Return ONLY valid JSON:\n"
+                "{\n"
+                '  "reply": "In-character English line announcing the special situation",\n'
+                '  "korean_translation": "Natural Korean translation of reply",\n'
+                '  "recommended_expressions": [{"en": "Useful natural English reply for the learner to handle this situation", "ko": "한국어 뜻", "nuance": "상황 대처 뉘앙스"}]\n'
+                "}"
+            )
+            llm_messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
+            for h in history[-8:]:
+                if not isinstance(h, dict):
+                    continue
+                role = h.get("role")
+                txt = str(h.get("text") or h.get("content") or "").strip()
+                if role in ("user", "assistant") and txt:
+                    llm_messages.append({"role": role, "content": txt[:1000]})
+            llm_messages.append(
+                {
+                    "role": "user",
+                    "content": f"[System director note: Introduce this special condition now in character: {special_condition}]",
+                }
+            )
+            try:
+                raw = await client.chat_completion(messages=llm_messages, temperature=0.65)
+                parsed = _extract_json_object(raw)
+                if parsed and str(parsed.get("reply") or "").strip():
+                    rec_exprs = _normalize_recommended_expressions(
+                        parsed.get("recommended_expressions")
+                    )[:4]
+                    if not rec_exprs:
+                        rec_exprs = _build_mock_turn_reply(
+                            location_name_en, partner_role, "", 1, special_condition=special_condition
+                        )["recommended_expressions"]
+                    turn_res = {
+                        "reply": str(parsed["reply"]).strip(),
+                        "korean_translation": str(parsed.get("korean_translation") or "").strip(),
+                        "suggested_replies": [e["en"] for e in rec_exprs[:3]],
+                        "recommended_expressions": rec_exprs,
+                    }
+                else:
+                    turn_res = _build_mock_turn_reply(
+                        location_name_en, partner_role, "", 1, special_condition=special_condition
+                    )
+            except Exception:
+                turn_res = _build_mock_turn_reply(
+                    location_name_en, partner_role, "", 1, special_condition=special_condition
+                )
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        ai_msg = {
+            "message_id": uuid.uuid4().hex[:12],
+            "role": "assistant",
+            "text": turn_res["reply"],
+            "korean_translation": turn_res.get("korean_translation") or "",
+            "special_condition_event": special_condition,
+            "created_at": now_iso,
+        }
+        return {
+            "action": "apply_special_condition",
+            "special_condition": special_condition,
+            "assistant_message": ai_msg,
+            "suggested_replies": turn_res.get("suggested_replies") or [],
+            "recommended_expressions": turn_res.get("recommended_expressions") or [],
+            **_model_info_dict(client),
+        }
+
     if action == "send_message":
         user_text = str(payload.get("message") or "").strip()
         if not user_text:
@@ -1001,37 +1381,58 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
         diff_id = str(payload.get("difficulty") or "intermediate").strip().lower()
         diff_meta = _DIFFICULTY_MAP.get(diff_id, _DIFFICULTY_MAP["intermediate"])
         history = payload.get("history") or []
+        special_condition = str(payload.get("special_condition") or "").strip()[:240]
         user_turns = sum(1 for h in history if isinstance(h, dict) and h.get("role") == "user") + 1
 
         if settings.OPENAI_MOCK_MODE:
             feedback = _evaluate_english_mock(user_text, location_name_en, situation_en)
-            turn_res = _build_mock_turn_reply(location_name_en, partner_role, user_text, user_turns)
+            turn_res = _build_mock_turn_reply(
+                location_name_en,
+                partner_role,
+                user_text,
+                user_turns,
+                special_condition=special_condition,
+            )
         else:
+            special_cond_block = (
+                f'\n   ACTIVE SPECIAL CONDITION / UNEXPECTED TWIST (MUST FOLLOW IN CHARACTER): "{special_condition}"\n'
+                "   Make sure your reply naturally enforces this special condition (e.g., sold out, no adjacent seats, out of stock, delay, etc.) "
+                "and offers realistic alternatives so the learner can practice problem-solving in English!\n"
+                if special_condition
+                else ""
+            )
             sys_prompt = (
                 f"You are playing TWO synchronized roles for a Korean English learner ({learner_name or 'Guest'}):\n"
-                f"1. ROLEPLAY PARTNER: Act naturally in character as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
-                f"for the scenario: {situation_en} ({situation_ko}). {description_ko}\n"
-                f"   Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
-                "   Keep your in-character reply concise (2-3 natural English sentences) and keep the conversation flowing.\n"
-                "2. ENGLISH EXPRESSION COACH (SEPARATE FEEDBACK FIELDS): Carefully evaluate the learner's latest message.\n"
+                "1. ENGLISH EXPRESSION COACH (EVALUATE THE LEARNER'S LATEST MESSAGE FIRST):\n"
+                f'   The learner just said: "{user_text}"\n'
+                "   Carefully evaluate ONLY what the learner just said:\n"
                 "   - If the learner's English sounds unnatural, has grammar/word-order/politeness/vocabulary issues, or was written in Korean:\n"
                 '     set "is_natural": false, provide 1-2 super natural idiomatic English example sentences expressing what they meant in "natural_examples", '
-                '     a brief Korean label in "detected_issue_ko", and a concise encouraging Korean explanation in "explanation_ko".\n'
+                '     a brief Korean label in "detected_issue_ko", a concise encouraging Korean explanation in "explanation_ko", and "alternative_expressions": [].\n'
                 "   - If the learner's English is already natural and appropriate for the situation:\n"
                 '     set "is_natural": true, "natural_examples": [], "explanation_ko": "", a brief encouraging Korean praise in "praise_ko", '
-                '     AND provide 1-2 alternative natural English expressions meaning the same thing in "alternative_expressions" '
-                '     (objects with "en", "ko", "nuance").\n\n'
-                "Return ONLY valid JSON with these exact keys:\n"
+                '     AND provide 2 alternative natural English paraphrases of THE EXACT SAME SENTENCE THE LEARNER JUST SAID ("'
+                f'{user_text}") in "alternative_expressions" (objects with "en", "ko", "nuance").\n'
+                '     CRITICAL RULE FOR "alternative_expressions":\n'
+                "     * Each item MUST convey the EXACT SAME meaning and speaker intent as the learner's message above, just phrased differently (e.g., more polite, more casual, or more native-like).\n"
+                '     * NEVER write a reply to your own next question or a follow-up turn inside "alternative_expressions"!\n\n'
+                f"2. ROLEPLAY PARTNER (GENERATE AFTER EVALUATING): Act naturally in character as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+                f"for the scenario: {situation_en} ({situation_ko}). {description_ko}\n"
+                f"   Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
+                f"{special_cond_block}"
+                "   Keep your in-character reply concise (2-3 natural English sentences) and keep the conversation flowing.\n"
+                '   Then put 3-4 suggested next-turn replies (that directly answer YOUR "reply") in "recommended_expressions".\n\n'
+                "Return ONLY valid JSON with these exact keys in this exact order:\n"
                 "{\n"
-                '  "reply": "In-character English reply (2-3 sentences)",\n'
-                '  "korean_translation": "Natural Korean translation of reply",\n'
                 '  "is_natural": true or false,\n'
                 '  "detected_issue_ko": "Short Korean tag when is_natural is false, else empty string",\n'
                 '  "natural_examples": ["Natural example sentence 1", "Optional alternative 2"],\n'
                 '  "explanation_ko": "Concise Korean tip explaining why the natural examples sound better",\n'
                 '  "praise_ko": "Short Korean praise when is_natural is true",\n'
-                '  "alternative_expressions": [{"en": "Another natural way to say what the learner said", "ko": "한국어 뜻", "nuance": "더 정중한 표현 / 원어민 표현"}],\n'
-                '  "recommended_expressions": [{"en": "Useful natural English reply for the learner\'s next turn", "ko": "한국어 뜻", "nuance": "상황 뉘앙스 태그"}]\n'
+                '  "alternative_expressions": [{"en": "Paraphrase with the SAME meaning as the learner\'s message above (NOT a reply to your next question)", "ko": "한국어 뜻", "nuance": "더 정중한 표현 / 원어민 회화체 / 캐주얼 표현"}],\n'
+                '  "reply": "In-character English reply (2-3 sentences)",\n'
+                '  "korean_translation": "Natural Korean translation of reply",\n'
+                '  "recommended_expressions": [{"en": "Useful natural English reply for the learner\'s NEXT turn answering your reply", "ko": "한국어 뜻", "nuance": "상황 뉘앙스 태그"}]\n'
                 "}"
             )
             llm_messages: list[dict[str, str]] = [{"role": "system", "content": sys_prompt}]
@@ -1088,6 +1489,40 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 feedback = _evaluate_english_mock(user_text, location_name_en, situation_en)
                 turn_res = _build_mock_turn_reply(location_name_en, partner_role, user_text, user_turns)
 
+        # Automatically persist awkward/corrected or improved alternative expressions for 7-day review
+        saved_note = None
+        if not feedback.get("is_natural") and feedback.get("natural_examples"):
+            corr_exprs = [
+                {
+                    "en": ex,
+                    "ko": "",
+                    "nuance": feedback.get("detected_issue_ko") or "자연스러운 표현",
+                }
+                for ex in (feedback.get("natural_examples") or [])
+                if str(ex or "").strip()
+            ]
+            saved_note = save_review_note(
+                user_id=user_id,
+                location_name_ko=location_name_ko,
+                situation_title_ko=situation_ko or situation_en,
+                kind="correction",
+                user_sentence=user_text,
+                recommended_expressions=corr_exprs,
+                explanation_ko=feedback.get("explanation_ko") or "",
+                detected_issue_ko=feedback.get("detected_issue_ko") or "더 자연스러운 영어 표현 추천",
+            )
+        elif feedback.get("is_natural") and feedback.get("alternative_expressions"):
+            saved_note = save_review_note(
+                user_id=user_id,
+                location_name_ko=location_name_ko,
+                situation_title_ko=situation_ko or situation_en,
+                kind="alternative",
+                user_sentence=user_text,
+                recommended_expressions=feedback.get("alternative_expressions") or [],
+                explanation_ko=feedback.get("praise_ko") or "같은 뜻으로 써볼 수 있는 더 자연스러운 대안 표현입니다.",
+                detected_issue_ko="같은 뜻의 더 자연스러운 표현",
+            )
+
         now_iso = datetime.now(timezone.utc).isoformat()
         user_msg = {
             "message_id": uuid.uuid4().hex[:12],
@@ -1110,6 +1545,8 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             "feedback": feedback,
             "suggested_replies": turn_res.get("suggested_replies") or [],
             "recommended_expressions": turn_res.get("recommended_expressions") or [],
+            "review_saved": saved_note is not None,
+            "review_count_7d": count_recent_review_notes(user_id, days=7),
             **_model_info_dict(client),
         }
 

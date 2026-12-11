@@ -1,3 +1,10 @@
+from datetime import datetime, timedelta, timezone
+
+from app.ai_modules.english_study.db import (
+    EnglishReviewNote,
+    get_english_study_session,
+    reset_english_study_engine,
+)
 from app.core.service_model_specs import resolve_default_slot_model
 
 
@@ -32,7 +39,7 @@ def test_english_study_default_models_match_reading_club_and_picture_diary_acros
         )
 
 
-def test_english_study_init_has_18_locations_and_6_situations_with_date_each(client):
+def test_english_study_init_has_22_locations_and_6_situations_with_date_each(client):
     headers = _register_and_login(client, "eng_init_user")
     res = client.post("/api/ai-apps/app-11/run", json={"action": "init"}, headers=headers)
     assert res.status_code == 200
@@ -56,6 +63,10 @@ def test_english_study_init_has_18_locations_and_6_situations_with_date_each(cli
         "공원",
         "마트",
         "백화점",
+        "병원",
+        "약국",
+        "렌트카",
+        "부동산",
         "사용자 지정",
     ]
     locations = data["locations"]
@@ -334,7 +345,9 @@ def test_english_study_generate_situations_and_roleplay_with_natural_examples(cl
     assert nat_res["feedback"]["is_natural"] is True
     assert nat_res["feedback"]["natural_examples"] == []
     assert nat_res["feedback"]["praise_ko"]
-    assert len(nat_res["feedback"].get("alternative_expressions") or []) >= 1
+    alt_list = nat_res["feedback"].get("alternative_expressions") or []
+    assert len(alt_list) >= 1
+    assert any("window seat" in item["en"].lower() for item in alt_list)
     assert len(nat_res.get("recommended_expressions") or []) >= 3
 
     # 5) Start conversation with custom location -> requires AI scene image & generate_scene_image succeeds
@@ -375,7 +388,30 @@ def test_english_study_generate_situations_and_roleplay_with_natural_examples(cl
         "app-09", "image", img_data["image_provider"]
     )
 
-    # 6) Translate English reply (including Korean learner name) to Korean
+    # 6) Apply mid-conversation special condition (e.g., no adjacent seats at movie theater)
+    sp = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "apply_special_condition",
+            "location": {"id": "movie_theater", "name_ko": "영화관", "name_en": "Movie Theater"},
+            "situation": {
+                "id": "movie_theater_1",
+                "title_ko": "매표소에서 영화 티켓 구매",
+                "title_en": "Buying movie tickets",
+                "partner_role": "Box Office Ticket Clerk",
+            },
+            "difficulty": "intermediate",
+            "history": [],
+            "special_condition": "2자리를 요청했지만 연속된 좌석이 없음",
+        },
+        headers=headers,
+    )
+    assert sp.status_code == 200
+    sp_data = sp.json()["result"]
+    assert "연속된 좌석이 없음" in sp_data["assistant_message"]["text"]
+    assert len(sp_data["recommended_expressions"]) >= 3
+
+    # 7) Translate English reply (including Korean learner name) to Korean
     tr = client.post(
         "/api/ai-apps/app-11/run",
         json={"action": "translate_message", "text": s_data["opening_message"]["text"]},
@@ -383,3 +419,91 @@ def test_english_study_generate_situations_and_roleplay_with_natural_examples(cl
     )
     assert tr.status_code == 200
     assert tr.json()["result"]["korean_translation"] != s_data["opening_message"]["text"]
+
+
+def test_english_study_review_notes_save_and_filter_within_7_days(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("ENGLISH_STUDY_DATABASE_URL", f"sqlite:///{(tmp_path / 'eng_review.db').as_posix()}")
+    reset_english_study_engine()
+    try:
+        headers = _register_and_login(client, "eng_review_user")
+
+        # Start conversation and send 1 awkward + 1 natural sentence -> both auto-saved for review
+        started = client.post(
+            "/api/ai-apps/app-11/run",
+            json={
+                "action": "start_conversation",
+                "location_id": "restaurant",
+                "situation": {
+                    "id": "restaurant_2",
+                    "title_ko": "시그니처 메뉴 추천받기",
+                    "title_en": "Asking for menu recommendations",
+                    "partner_role": "Restaurant Server",
+                },
+                "difficulty": "intermediate",
+            },
+            headers=headers,
+        ).json()["result"]
+
+        awk = client.post(
+            "/api/ai-apps/app-11/run",
+            json={
+                "action": "send_message",
+                "location": started["location"],
+                "situation": started["situation"],
+                "difficulty": "intermediate",
+                "history": [started["opening_message"]],
+                "message": "I want eat steak and give me water.",
+            },
+            headers=headers,
+        ).json()["result"]
+        assert awk["review_saved"] is True
+        assert awk["review_count_7d"] >= 1
+
+        nat = client.post(
+            "/api/ai-apps/app-11/run",
+            json={
+                "action": "send_message",
+                "location": started["location"],
+                "situation": started["situation"],
+                "difficulty": "intermediate",
+                "history": [started["opening_message"], awk["user_message"], awk["assistant_message"]],
+                "message": "Could I have a medium-rare steak, please?",
+            },
+            headers=headers,
+        ).json()["result"]
+        assert nat["review_saved"] is True
+        assert nat["review_count_7d"] == 2
+
+        # Insert an 10-day-old note directly to verify 7-day window exclusion
+        db = get_english_study_session()
+        try:
+            old_note = EnglishReviewNote(
+                user_id=db.query(EnglishReviewNote).first().user_id,
+                location_name_ko="공항",
+                situation_title_ko="오래된 테스트",
+                kind="correction",
+                user_sentence="Old sentence older than 7 days",
+                recommended_expressions_json='[{"en": "Old example", "ko": "", "nuance": "old"}]',
+                explanation_ko="10일 전 코멘트",
+                detected_issue_ko="old",
+                created_at=datetime.now(timezone.utc) - timedelta(days=10),
+            )
+            db.add(old_note)
+            db.commit()
+        finally:
+            db.close()
+
+        rev = client.post(
+            "/api/ai-apps/app-11/run",
+            json={"action": "get_review_items", "days": 7},
+            headers=headers,
+        )
+        assert rev.status_code == 200
+        rev_data = rev.json()["result"]
+        assert rev_data["count"] == 2
+        sentences = {item["user_sentence"] for item in rev_data["items"]}
+        assert "Old sentence older than 7 days" not in sentences
+        assert "I want eat steak and give me water." in sentences
+        assert "Could I have a medium-rare steak, please?" in sentences
+    finally:
+        reset_english_study_engine()

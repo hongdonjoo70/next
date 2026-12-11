@@ -40,6 +40,10 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
     await expect(page.getByTestId('english-location-park')).toBeVisible();
     await expect(page.getByTestId('english-location-supermarket')).toBeVisible();
     await expect(page.getByTestId('english-location-department_store')).toBeVisible();
+    await expect(page.getByTestId('english-location-hospital')).toBeVisible();
+    await expect(page.getByTestId('english-location-pharmacy')).toBeVisible();
+    await expect(page.getByTestId('english-location-car_rental')).toBeVisible();
+    await expect(page.getByTestId('english-location-real_estate')).toBeVisible();
     await expect(page.getByTestId('english-location-custom')).toBeVisible();
 
     await page.getByTestId('english-location-restaurant').click();
@@ -47,6 +51,12 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
       page.locator('[data-testid^="english-situation-restaurant_"]')
     ).toHaveCount(6);
     await expect(page.getByTestId('english-situation-restaurant_6')).toContainText('데이트');
+
+    // Situation cards show title only by default; detail tooltip appears only on hover
+    await expect(page.getByTestId('english-situation-detail-restaurant_1')).toHaveCount(0);
+    await page.getByTestId('english-situation-restaurant_1').hover();
+    await expect(page.getByTestId('english-situation-detail-restaurant_1')).toBeVisible();
+    await expect(page.getByTestId('english-situation-detail-restaurant_1')).toContainText('대화 상대');
 
     // 2) Generate AI additional situations -> adds >= 3 new AI-recommended cards
     await page.getByTestId('english-ai-hint-input').fill('채식 메뉴');
@@ -113,6 +123,21 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
       timeout: 8000,
     });
 
+    // 6.5) Update mid-conversation special condition -> triggers immediate partner reaction!
+    await page.getByTestId('english-special-condition-btn').click();
+    await expect(page.getByTestId('english-special-condition-panel')).toBeVisible();
+    await page
+      .getByTestId('english-special-condition-input')
+      .fill('원하는 스테이크가 방금 품절됨');
+    await page.getByTestId('english-special-condition-trigger-btn').click();
+    await expect(page.getByTestId('english-active-special-banner')).toContainText(
+      '원하는 스테이크가 방금 품절됨',
+      { timeout: 8000 }
+    );
+    await expect(page.getByTestId('english-messages-list')).toContainText(
+      '원하는 스테이크가 방금 품절됨'
+    );
+
     // 7) Switch to custom location -> automatically generates AI scene image!
     await page.getByTestId('english-change-scenario-btn').click();
     await expect(page.getByTestId('english-setup-view')).toBeVisible();
@@ -124,5 +149,18 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
     await expect(page.getByTestId('english-active-location')).toContainText('스타벅스 카페');
     await expect(page.getByTestId('english-scene-ai-badge')).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('english-scene-image')).toBeVisible();
+
+    // 8) Return to first screen -> click '복습하기' -> shows random 7-day saved expressions one by one!
+    await page.getByTestId('english-change-scenario-btn').click();
+    await expect(page.getByTestId('english-review-btn')).toBeVisible();
+    await page.getByTestId('english-review-btn').click();
+    await expect(page.getByTestId('english-review-view')).toBeVisible({ timeout: 8000 });
+    await expect(page.getByTestId('english-review-card')).toBeVisible();
+    await expect(page.getByTestId('english-review-progress')).toContainText('1 /');
+    await expect(page.getByTestId('english-review-expressions')).toBeVisible();
+    await page.getByTestId('english-review-next-btn').click();
+    await expect(page.getByTestId('english-review-progress')).toContainText('2 /');
+    await page.getByTestId('english-review-back-btn').click();
+    await expect(page.getByTestId('english-setup-view')).toBeVisible();
   });
 });

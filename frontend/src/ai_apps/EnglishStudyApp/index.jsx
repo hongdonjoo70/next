@@ -12,8 +12,13 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Shuffle,
+  SlidersHorizontal,
   Sparkles,
+  Trash2,
   Wand2,
+  X,
+  Zap,
 } from 'lucide-react';
 import { callEnglishStudy } from './api';
 import { useAuth } from '../../context/AuthContext';
@@ -41,11 +46,16 @@ export default function EnglishStudyApp({ service }) {
   ]);
 
   // Setup state
-  const [mode, setMode] = useState('setup'); // 'setup' | 'chat'
+  const [mode, setMode] = useState('setup'); // 'setup' | 'chat' | 'review'
+  const [reviewCount7d, setReviewCount7d] = useState(0);
+  const [reviewItems, setReviewItems] = useState([]);
+  const [reviewIdx, setReviewIdx] = useState(0);
+  const [loadingReview, setLoadingReview] = useState(false);
   const [selectedLocationId, setSelectedLocationId] = useState('airport');
   const [customLocationName, setCustomLocationName] = useState('');
   const [extraSituationsByLoc, setExtraSituationsByLoc] = useState({});
   const [selectedSituationId, setSelectedSituationId] = useState('airport_1');
+  const [hoveredSituationId, setHoveredSituationId] = useState(null);
   const [difficulty, setDifficulty] = useState('intermediate');
 
   // AI situation generation & manual situation input
@@ -70,6 +80,13 @@ export default function EnglishStudyApp({ service }) {
   const [translatingIds, setTranslatingIds] = useState({});
   const [openFeedbackIds, setOpenFeedbackIds] = useState({});
 
+  // Mid-conversation special condition / unexpected twist controls
+  const [specialPresets, setSpecialPresets] = useState([]);
+  const [activeSpecialCondition, setActiveSpecialCondition] = useState('');
+  const [specialConditionDraft, setSpecialConditionDraft] = useState('');
+  const [showSpecialPanel, setShowSpecialPanel] = useState(false);
+  const [applyingSpecial, setApplyingSpecial] = useState(false);
+
   const messagesEndRef = useRef(null);
 
   const applyModelInfo = useCallback((res) => {
@@ -93,6 +110,9 @@ export default function EnglishStudyApp({ service }) {
         setLocations(locs);
         if (Array.isArray(res.difficulties) && res.difficulties.length > 0) {
           setDifficulties(res.difficulties);
+        }
+        if (typeof res.review_count_7d === 'number') {
+          setReviewCount7d(res.review_count_7d);
         }
         if (locs.length > 0) {
           setSelectedLocationId(locs[0].id);
@@ -289,6 +309,12 @@ export default function EnglishStudyApp({ service }) {
       setShowExpressions(false);
       setDraftMessage('');
       setSceneFallbackNotice('');
+      setSpecialPresets(
+        Array.isArray(res?.special_condition_presets) ? res.special_condition_presets : []
+      );
+      setActiveSpecialCondition('');
+      setSpecialConditionDraft('');
+      setShowSpecialPanel(false);
       setMode('chat');
 
       if (res?.requires_ai_scene_image || !res?.preset_scene_url) {
@@ -324,6 +350,7 @@ export default function EnglishStudyApp({ service }) {
         difficulty: activeSession.difficulty,
         history: historyPayload,
         message: trimmed,
+        special_condition: activeSpecialCondition || undefined,
         learner_name: learnerName || undefined,
       });
       applyModelInfo(res);
@@ -336,6 +363,9 @@ export default function EnglishStudyApp({ service }) {
       if (Array.isArray(res?.recommended_expressions)) {
         setRecommendedExpressions(res.recommended_expressions);
       }
+      if (typeof res?.review_count_7d === 'number') {
+        setReviewCount7d(res.review_count_7d);
+      }
       setDraftMessage('');
       setTimeout(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -345,6 +375,57 @@ export default function EnglishStudyApp({ service }) {
     } finally {
       setSendingMsg(false);
     }
+  };
+
+  const handleApplySpecialCondition = async ({ triggerReply = false } = {}) => {
+    const cond = specialConditionDraft.trim();
+    if (!cond || !activeSession) {
+      setErrorMsg('적용할 특별 상황을 입력하거나 추천 항목에서 선택해 주세요.');
+      return;
+    }
+    setErrorMsg('');
+    setActiveSpecialCondition(cond);
+    if (!triggerReply) {
+      setShowSpecialPanel(false);
+      setNoticeMsg(`특별 상황이 설정되었습니다: "${cond}" (다음 대화부터 반영됩니다)`);
+      return;
+    }
+    setApplyingSpecial(true);
+    try {
+      const historyPayload = messages.slice(-10).map((m) => ({
+        role: m.role,
+        text: m.text,
+      }));
+      const res = await callEnglishStudy(slug, 'apply_special_condition', {
+        location: activeSession.location,
+        situation: activeSession.situation,
+        difficulty: activeSession.difficulty,
+        history: historyPayload,
+        special_condition: cond,
+        learner_name: learnerName || undefined,
+      });
+      applyModelInfo(res);
+      if (res?.assistant_message) {
+        setMessages((prev) => [...prev, res.assistant_message]);
+      }
+      if (Array.isArray(res?.recommended_expressions)) {
+        setRecommendedExpressions(res.recommended_expressions);
+      }
+      setShowSpecialPanel(false);
+      setTimeout(() => {
+        messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '특별 상황을 대화에 반영하지 못했습니다.');
+    } finally {
+      setApplyingSpecial(false);
+    }
+  };
+
+  const handleClearSpecialCondition = () => {
+    setActiveSpecialCondition('');
+    setSpecialConditionDraft('');
+    setNoticeMsg('특별 상황이 해제되어 일반 상황으로 돌아갑니다.');
   };
 
   const handleToggleTranslate = async (msg) => {
@@ -378,6 +459,72 @@ export default function EnglishStudyApp({ service }) {
     }
   };
 
+  const shuffleArray = (arr) => {
+    const copy = [...arr];
+    for (let i = copy.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const handleOpenReview = async () => {
+    setErrorMsg('');
+    setNoticeMsg('');
+    setLoadingReview(true);
+    setMode('review');
+    try {
+      const res = await callEnglishStudy(slug, 'get_review_items', { days: 7 });
+      const items = Array.isArray(res?.items) ? res.items : [];
+      setReviewItems(items);
+      setReviewIdx(0);
+      setReviewCount7d(items.length);
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '최근 7일 복습 표현을 불러오지 못했습니다.');
+    } finally {
+      setLoadingReview(false);
+    }
+  };
+
+  const handleNextReviewCard = () => {
+    if (reviewItems.length <= 1) return;
+    if (reviewIdx + 1 < reviewItems.length) {
+      setReviewIdx((prev) => prev + 1);
+    } else {
+      // Completed full random cycle -> reshuffle cleanly for the next round
+      const currentId = reviewItems[reviewIdx]?.id;
+      let nextDeck = shuffleArray(reviewItems);
+      if (nextDeck.length > 1 && nextDeck[0]?.id === currentId) {
+        [nextDeck[0], nextDeck[1]] = [nextDeck[1], nextDeck[0]];
+      }
+      setReviewItems(nextDeck);
+      setReviewIdx(0);
+    }
+  };
+
+  const handleShuffleReview = () => {
+    if (reviewItems.length <= 1) return;
+    setReviewItems((prev) => shuffleArray(prev));
+    setReviewIdx(0);
+  };
+
+  const handleDeleteReviewCard = async (noteId) => {
+    if (!noteId) return;
+    try {
+      const res = await callEnglishStudy(slug, 'delete_review_item', { note_id: noteId });
+      setReviewItems((prev) => {
+        const filtered = prev.filter((item) => item.id !== noteId);
+        setReviewIdx((idx) => (filtered.length === 0 ? 0 : Math.min(idx, filtered.length - 1)));
+        return filtered;
+      });
+      if (typeof res?.review_count_7d === 'number') {
+        setReviewCount7d(res.review_count_7d);
+      }
+    } catch (err) {
+      setErrorMsg(err.response?.data?.detail || '복습 항목을 삭제하지 못했습니다.');
+    }
+  };
+
   return (
     <div className="space-y-5 text-base" data-testid="english-study-app">
       {/* 상단 헤더 */}
@@ -403,6 +550,23 @@ export default function EnglishStudyApp({ service }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-mono">
+            {mode === 'setup' && (
+              <button
+                type="button"
+                onClick={handleOpenReview}
+                data-testid="english-review-btn"
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-600 px-4 py-2 text-sm font-sans font-bold text-white shadow-sm transition-colors"
+              >
+                <BookMarked className="w-4 h-4" aria-hidden="true" />
+                <span>복습하기</span>
+                <span
+                  data-testid="english-review-count-badge"
+                  className="rounded-full bg-white/25 px-2 py-0.5 text-xs font-extrabold text-white"
+                >
+                  {reviewCount7d}
+                </span>
+              </button>
+            )}
             <span
               data-testid="english-model-badge"
               className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-blue-800 font-semibold"
@@ -444,6 +608,203 @@ export default function EnglishStudyApp({ service }) {
           <Loader2 className="w-7 h-7 animate-spin mx-auto mb-2.5 text-blue-600" />
           영어 공부 장소와 상황을 준비하고 있습니다...
         </div>
+      ) : mode === 'review' ? (
+        /* 최근 7일 랜덤 복습하기 화면 */
+        <div className="space-y-4" data-testid="english-review-view">
+          <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-5 sm:p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
+              <div className="space-y-0.5">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 border border-amber-200 px-3 py-0.5 text-xs font-bold text-amber-800">
+                  <BookMarked className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>최근 7일 이내 코멘트 표현 · 랜덤 복습</span>
+                </div>
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
+                  영어 표현 복습하기
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMode('setup')}
+                data-testid="english-review-back-btn"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-sm font-bold text-slate-700"
+              >
+                <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                <span>첫 화면으로</span>
+              </button>
+            </div>
+
+            {loadingReview ? (
+              <div className="py-16 text-center text-slate-500">
+                <Loader2 className="w-7 h-7 animate-spin mx-auto mb-2.5 text-amber-500" />
+                최근 1주일간 저장된 표현을 랜덤으로 불러오고 있습니다...
+              </div>
+            ) : reviewItems.length === 0 ? (
+              <div
+                data-testid="english-review-empty"
+                className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-12 text-center space-y-3"
+              >
+                <BookMarked className="w-10 h-10 text-slate-400 mx-auto" aria-hidden="true" />
+                <p className="text-lg font-bold text-slate-800">
+                  최근 7일 이내에 저장된 복습 표현이 아직 없습니다.
+                </p>
+                <p className="text-sm text-slate-600">
+                  영어 대화를 진행하면서 어색한 문장 교정이나 더 자연스러운 추천 표현을 받으면
+                  자동으로 저장되어 이곳에서 랜덤으로 복습할 수 있습니다.
+                </p>
+              </div>
+            ) : (
+              (() => {
+                const card = reviewItems[reviewIdx] || reviewItems[0];
+                const isCorrection = card.kind === 'correction';
+                const savedDate = card.created_at
+                  ? new Date(card.created_at).toLocaleString('ko-KR', {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : '';
+                return (
+                  <div className="space-y-5" data-testid="english-review-card">
+                    {/* 진행률 및 출처 배지 */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded-full border px-3 py-1 text-xs font-bold ${
+                            isCorrection
+                              ? 'bg-amber-100 border-amber-300 text-amber-900'
+                              : 'bg-emerald-100 border-emerald-300 text-emerald-900'
+                          }`}
+                        >
+                          {isCorrection ? '교정된 표현' : '더 자연스러운 추천 표현'}
+                        </span>
+                        {card.location_name_ko && (
+                          <span className="rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-xs font-semibold text-blue-800">
+                            {card.location_name_ko}
+                            {card.situation_title_ko ? ` · ${card.situation_title_ko}` : ''}
+                          </span>
+                        )}
+                        {savedDate && (
+                          <span className="text-xs text-slate-500">{savedDate}</span>
+                        )}
+                      </div>
+                      <span
+                        data-testid="english-review-progress"
+                        className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-slate-700"
+                      >
+                        {reviewIdx + 1} / {reviewItems.length}
+                      </span>
+                    </div>
+
+                    {/* 내가 말했던 문장 */}
+                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5 space-y-1.5">
+                      <span className="block text-xs font-bold text-slate-500">
+                        내가 말했던 표현
+                      </span>
+                      <p
+                        data-testid="english-review-user-sentence"
+                        className="text-xl sm:text-2xl font-bold text-slate-900 leading-relaxed"
+                      >
+                        “{card.user_sentence}”
+                      </p>
+                    </div>
+
+                    {/* 추천 / 자연스러운 영어 표현 */}
+                    <div
+                      className={`rounded-2xl border p-5 space-y-3 ${
+                        isCorrection
+                          ? 'border-amber-200 bg-amber-50/70'
+                          : 'border-emerald-200 bg-emerald-50/70'
+                      }`}
+                    >
+                      <span
+                        className={`inline-flex items-center gap-1.5 text-sm font-bold ${
+                          isCorrection ? 'text-amber-950' : 'text-emerald-950'
+                        }`}
+                      >
+                        <Lightbulb className="w-4 h-4" aria-hidden="true" />
+                        <span>
+                          {isCorrection
+                            ? '자연스러운 영어 예시문'
+                            : '같은 뜻의 더 자연스러운 표현'}
+                        </span>
+                      </span>
+
+                      <div className="space-y-2.5" data-testid="english-review-expressions">
+                        {(card.recommended_expressions || []).map((expr, eIdx) => (
+                          <div
+                            key={eIdx}
+                            className="rounded-xl bg-white border border-slate-200 px-4 py-3.5 space-y-1 shadow-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
+                                “{expr.en}”
+                              </span>
+                              {expr.nuance && (
+                                <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                                  {expr.nuance}
+                                </span>
+                              )}
+                            </div>
+                            {expr.ko && (
+                              <p className="text-sm sm:text-base text-slate-600">{expr.ko}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+
+                      {card.explanation_ko && (
+                        <div
+                          data-testid="english-review-explanation"
+                          className="rounded-xl bg-white/80 border border-slate-200/80 px-4 py-3 text-sm sm:text-base text-slate-800 leading-relaxed"
+                        >
+                          <span className="font-bold text-slate-900 mr-1.5">간단 설명:</span>
+                          {card.explanation_ko}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 하단 랜덤 다음 / 다시 섞기 / 삭제 컨트롤 */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleShuffleReview}
+                          disabled={reviewItems.length <= 1}
+                          data-testid="english-review-shuffle-btn"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-45"
+                        >
+                          <Shuffle className="w-4 h-4" aria-hidden="true" />
+                          <span>다시 섞기</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReviewCard(card.id)}
+                          data-testid="english-review-delete-btn"
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-4 py-2.5 text-sm font-bold text-rose-700"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                          <span>외웠어요 (목록에서 제거)</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleNextReviewCard}
+                        disabled={reviewItems.length <= 1}
+                        data-testid="english-review-next-btn"
+                        className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 px-6 py-3 text-base font-bold text-white shadow-sm disabled:opacity-45 transition-colors"
+                      >
+                        <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                        <span>다음 랜덤 표현 보기</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        </div>
       ) : mode === 'setup' ? (
         <div className="space-y-5" data-testid="english-setup-view">
           {/* 1단계: 장소 선택 (13개 장소) */}
@@ -451,7 +812,7 @@ export default function EnglishStudyApp({ service }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-lg sm:text-xl font-bold text-slate-900 inline-flex items-center gap-2">
                 <MapPin className="w-5 h-5 text-blue-600" aria-hidden="true" />
-                <span>1. 영어로 대화할 장소 선택</span>
+                <span>장소 선택</span>
               </h2>
               <span className="text-xs sm:text-sm text-slate-500">
                 총 {locations.length}개 장소 (사용자 지정 포함)
@@ -518,69 +879,95 @@ export default function EnglishStudyApp({ service }) {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg sm:text-xl font-bold text-slate-900 inline-flex items-center gap-2">
                   <MessageSquare className="w-5 h-5 text-blue-600" aria-hidden="true" />
-                  <span>
-                    2.{' '}
-                    {currentLocation.id === 'custom' && customLocationName.trim()
-                      ? customLocationName.trim()
-                      : currentLocation.name_ko}{' '}
-                    상황 선택
-                  </span>
+                  <span>상황선택</span>
                 </h2>
                 <span className="text-xs sm:text-sm text-slate-500">
                   기본 6개 상황 (데이트 포함) · AI 추가 선정 · 직접 입력 가능
                 </span>
               </div>
 
-              {/* 상황 카드 목록 */}
+              {/* 상황 카드 목록 (3열 그리드 · 간결한 제목만 표시, 마우스 올릴 때 상세 내용 툴팁 표시) */}
               <div
-                className="grid grid-cols-1 md:grid-cols-2 gap-3"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5"
                 data-testid="english-situation-list"
               >
-                {availableSituations.map((sit, idx) => {
+                {availableSituations.map((sit) => {
                   const selected = selectedSituation?.id === sit.id;
+                  const isHovered = hoveredSituationId === sit.id;
+                  const hasDetails = Boolean(
+                    (sit.title_en && sit.title_en !== sit.title_ko) ||
+                      sit.description_ko ||
+                      sit.partner_role
+                  );
                   return (
-                    <button
+                    <div
                       key={sit.id}
-                      type="button"
-                      onClick={() => setSelectedSituationId(sit.id)}
-                      data-testid={`english-situation-${sit.id}`}
-                      className={`text-left rounded-xl border p-4 space-y-1.5 transition-all ${
-                        selected
-                          ? 'border-blue-600 bg-blue-50/80 ring-2 ring-blue-200'
-                          : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50'
-                      }`}
+                      className="relative"
+                      onMouseEnter={() => setHoveredSituationId(sit.id)}
+                      onMouseLeave={() =>
+                        setHoveredSituationId((prev) => (prev === sit.id ? null : prev))
+                      }
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
-                          {idx + 1}. {sit.title_ko}
-                        </span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {sit.is_ai_generated && (
-                            <span className="rounded-full bg-violet-100 border border-violet-200 px-2 py-0.5 text-xs font-bold text-violet-800">
-                              AI 추천
-                            </span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSituationId(sit.id)}
+                        onFocus={() => setHoveredSituationId(sit.id)}
+                        onBlur={() =>
+                          setHoveredSituationId((prev) => (prev === sit.id ? null : prev))
+                        }
+                        data-testid={`english-situation-${sit.id}`}
+                        className={`w-full text-left rounded-xl border px-3.5 py-3 transition-all ${
+                          selected
+                            ? 'border-blue-600 bg-blue-50/80 ring-2 ring-blue-200'
+                            : 'border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                            {sit.title_ko}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {sit.is_ai_generated && (
+                              <span className="rounded-full bg-violet-100 border border-violet-200 px-2 py-0.5 text-[11px] font-bold text-violet-800">
+                                AI
+                              </span>
+                            )}
+                            {sit.is_custom_situation && (
+                              <span className="rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                                직접
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+
+                      {isHovered && hasDetails && (
+                        <div
+                          role="tooltip"
+                          data-testid={`english-situation-detail-${sit.id}`}
+                          className="pointer-events-none absolute left-0 right-0 bottom-full mb-2 z-30 rounded-xl border border-slate-700 bg-slate-900/95 px-4 py-3 text-left shadow-xl space-y-1.5"
+                        >
+                          <p className="text-sm font-bold text-white leading-snug">
+                            {sit.title_ko}
+                          </p>
+                          {sit.title_en && sit.title_en !== sit.title_ko && (
+                            <p className="text-xs sm:text-sm font-semibold text-sky-300 leading-snug">
+                              {sit.title_en}
+                            </p>
                           )}
-                          {sit.is_custom_situation && (
-                            <span className="rounded-full bg-emerald-100 border border-emerald-200 px-2 py-0.5 text-xs font-bold text-emerald-800">
-                              직접 입력
-                            </span>
+                          {sit.description_ko && (
+                            <p className="text-xs sm:text-sm text-slate-100 leading-snug">
+                              {sit.description_ko}
+                            </p>
+                          )}
+                          {sit.partner_role && (
+                            <p className="text-xs text-slate-300 pt-0.5">
+                              대화 상대: <strong className="text-white">{sit.partner_role}</strong>
+                            </p>
                           )}
                         </div>
-                      </div>
-                      {sit.title_en && sit.title_en !== sit.title_ko && (
-                        <p className="text-xs sm:text-sm font-medium text-blue-700">
-                          {sit.title_en}
-                        </p>
                       )}
-                      {sit.description_ko && (
-                        <p className="text-xs sm:text-sm text-slate-600 leading-snug">
-                          {sit.description_ko}
-                        </p>
-                      )}
-                      <p className="text-xs text-slate-500 pt-0.5">
-                        대화 상대: <strong className="text-slate-700">{sit.partner_role}</strong>
-                      </p>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -694,8 +1081,105 @@ export default function EnglishStudyApp({ service }) {
           {/* 상단 장소·상황 맞춤 장면 그림 배너 */}
           <div
             data-testid="english-scene-banner"
-            className="rounded-2xl bg-slate-900 border border-slate-200 shadow-sm overflow-hidden"
+            className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden"
           >
+            {/* 그림 위 헤더: 현재 장소·상황 정보 + 조작 버튼 (그림과 겹치지 않음) */}
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xl" aria-hidden="true">
+                    {activeSession?.location?.emoji || '🌍'}
+                  </span>
+                  <span
+                    data-testid="english-active-location"
+                    className="rounded-full bg-blue-600 px-3 py-0.5 text-sm font-bold text-white"
+                  >
+                    {activeSession?.location?.name_ko} ({activeSession?.location?.name_en})
+                  </span>
+                  <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                    상대 역할: {activeSession?.situation?.partner_role}
+                  </span>
+                  <span className="rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                    {difficulties.find((d) => d.id === activeSession?.difficulty)?.label_ko ||
+                      activeSession?.difficulty}
+                  </span>
+                  {sceneIsAiGenerated && (
+                    <span
+                      data-testid="english-scene-ai-badge"
+                      className="inline-flex items-center gap-1 rounded-full bg-violet-600 px-3 py-0.5 text-xs font-bold text-white"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>AI 생성 장면</span>
+                    </span>
+                  )}
+                </div>
+                <h2
+                  data-testid="english-active-situation"
+                  className="text-lg sm:text-xl font-bold text-slate-900 leading-snug"
+                >
+                  {activeSession?.situation?.title_ko}
+                </h2>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    requestAiSceneImage(activeSession?.location, activeSession?.situation)
+                  }
+                  disabled={generatingScene}
+                  data-testid="english-generate-scene-btn"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 px-3.5 py-2 text-sm font-bold text-violet-800 disabled:opacity-50 transition-colors"
+                >
+                  <Wand2 className="w-4 h-4 text-violet-600" aria-hidden="true" />
+                  <span>{sceneIsAiGenerated ? 'AI 그림 다시 그리기' : 'AI 맞춤 그림 그리기'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    startConversation(
+                      activeSession?.location,
+                      activeSession?.situation,
+                      activeSession?.difficulty
+                    )
+                  }
+                  disabled={startingChat}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-4 h-4 ${startingChat ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>처음부터 다시</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSpecialConditionDraft(activeSpecialCondition);
+                    setShowSpecialPanel((v) => !v);
+                  }}
+                  data-testid="english-special-condition-btn"
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold shadow-xs transition-colors ${
+                    activeSpecialCondition
+                      ? 'bg-amber-500 hover:bg-amber-600 text-white ring-2 ring-amber-200'
+                      : 'border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950'
+                  }`}
+                >
+                  <Zap className="w-4 h-4" aria-hidden="true" />
+                  <span>{activeSpecialCondition ? '특별 상황 변경' : '특별 상황 설정'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('setup')}
+                  data-testid="english-change-scenario-btn"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-950 px-4 py-2 text-sm font-bold text-white shadow-xs"
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                  <span>장소·상황 변경</span>
+                </button>
+              </div>
+            </div>
+
             <div className="relative h-[448px] sm:h-[576px] w-full bg-gradient-to-br from-sky-900 via-blue-800 to-indigo-900">
               {generatingScene ? (
                 <div
@@ -723,91 +1207,6 @@ export default function EnglishStudyApp({ service }) {
                   장면 그림을 준비하고 있습니다...
                 </div>
               )}
-
-              {/* 상단 우측: AI 맞춤 그림 생성/재생성 버튼 */}
-              <div className="absolute top-3 right-3 flex flex-wrap items-center gap-2">
-                {sceneIsAiGenerated && (
-                  <span
-                    data-testid="english-scene-ai-badge"
-                    className="inline-flex items-center gap-1 rounded-full bg-violet-600/90 backdrop-blur-xs px-3 py-1 text-xs font-bold text-white shadow-sm"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>AI 생성 장면</span>
-                  </span>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    requestAiSceneImage(activeSession?.location, activeSession?.situation)
-                  }
-                  disabled={generatingScene}
-                  data-testid="english-generate-scene-btn"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-white/90 hover:bg-white backdrop-blur-xs px-3 py-1.5 text-xs sm:text-sm font-bold text-slate-800 shadow-sm disabled:opacity-50 transition-colors"
-                >
-                  <Wand2 className="w-3.5 h-3.5 text-violet-600" aria-hidden="true" />
-                  <span>{sceneIsAiGenerated ? 'AI 그림 다시 그리기' : 'AI 맞춤 그림 그리기'}</span>
-                </button>
-              </div>
-
-              {/* 하단 오버레이: 현재 장소·상황 캡션 */}
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-slate-950/85 via-slate-950/45 to-transparent px-5 py-4 flex flex-wrap items-end justify-between gap-3">
-                <div className="space-y-1 min-w-0 flex-1 text-white">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xl" aria-hidden="true">
-                      {activeSession?.location?.emoji || '🌍'}
-                    </span>
-                    <span
-                      data-testid="english-active-location"
-                      className="rounded-full bg-blue-500/90 px-3 py-0.5 text-sm font-bold text-white"
-                    >
-                      {activeSession?.location?.name_ko} ({activeSession?.location?.name_en})
-                    </span>
-                    <span className="rounded-full bg-white/20 backdrop-blur-xs px-2.5 py-0.5 text-xs font-semibold text-white">
-                      상대 역할: {activeSession?.situation?.partner_role}
-                    </span>
-                    <span className="rounded-full bg-indigo-500/80 px-2.5 py-0.5 text-xs font-semibold text-white">
-                      {difficulties.find((d) => d.id === activeSession?.difficulty)?.label_ko ||
-                        activeSession?.difficulty}
-                    </span>
-                  </div>
-                  <h2
-                    data-testid="english-active-situation"
-                    className="text-lg sm:text-xl font-bold text-white leading-snug drop-shadow-xs"
-                  >
-                    {activeSession?.situation?.title_ko}
-                  </h2>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      startConversation(
-                        activeSession?.location,
-                        activeSession?.situation,
-                        activeSession?.difficulty
-                      )
-                    }
-                    disabled={startingChat}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-white/90 hover:bg-white px-3.5 py-2 text-sm font-semibold text-slate-800 shadow-xs"
-                  >
-                    <RefreshCw
-                      className={`w-4 h-4 ${startingChat ? 'animate-spin' : ''}`}
-                      aria-hidden="true"
-                    />
-                    <span>처음부터 다시</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMode('setup')}
-                    data-testid="english-change-scenario-btn"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-950 border border-white/25 px-4 py-2 text-sm font-bold text-white shadow-xs"
-                  >
-                    <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                    <span>장소·상황 변경</span>
-                  </button>
-                </div>
-              </div>
             </div>
             {sceneFallbackNotice && (
               <div className="bg-amber-50 border-t border-amber-200 px-4 py-2 text-xs text-amber-800">
@@ -815,6 +1214,141 @@ export default function EnglishStudyApp({ service }) {
               </div>
             )}
           </div>
+
+          {/* 활성화된 특별 상황 표시 배너 */}
+          {activeSpecialCondition && !showSpecialPanel && (
+            <div
+              data-testid="english-active-special-banner"
+              className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-2 shadow-xs"
+            >
+              <div className="flex items-center gap-2 text-sm sm:text-base font-bold text-amber-950">
+                <Zap className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />
+                <span>적용 중인 특별 상황:</span>
+                <span className="font-semibold text-amber-900">{activeSpecialCondition}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSpecialConditionDraft(activeSpecialCondition);
+                    setShowSpecialPanel(true);
+                  }}
+                  className="rounded-lg border border-amber-300 bg-white hover:bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900"
+                >
+                  변경
+                </button>
+                <button
+                  type="button"
+                  onClick={handleClearSpecialCondition}
+                  data-testid="english-special-condition-clear-btn"
+                  className="rounded-lg bg-amber-200/80 hover:bg-amber-300 px-3 py-1 text-xs font-bold text-amber-950"
+                >
+                  해제
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 대화 중 특별 상황(돌발 변수) 설정 패널 */}
+          {showSpecialPanel && (
+            <div
+              data-testid="english-special-condition-panel"
+              className="rounded-2xl border border-amber-300 bg-amber-50/95 p-5 shadow-md space-y-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <SlidersHorizontal className="w-4 h-4 text-amber-700" aria-hidden="true" />
+                  <h3 className="text-base font-bold text-amber-950">
+                    대화 중 특별 상황 설정 (돌발 변수 추가·변경)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSpecialPanel(false)}
+                  className="rounded-lg p-1 text-amber-800 hover:bg-amber-200/60"
+                  aria-label="닫기"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="text-xs sm:text-sm text-amber-900">
+                예: 표 매진, 연속 좌석 없음, 품절, 지연, 결제 오류 등 예상치 못한 상황을 대화
+                중간에 넣어 실전 대처 영어를 연습할 수 있습니다.
+              </p>
+
+              {specialPresets.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {specialPresets.map((preset, pIdx) => (
+                    <button
+                      key={pIdx}
+                      type="button"
+                      onClick={() => setSpecialConditionDraft(preset)}
+                      data-testid={`english-special-preset-${pIdx}`}
+                      className={`rounded-full border px-3 py-1.5 text-xs sm:text-sm font-semibold transition-colors ${
+                        specialConditionDraft === preset
+                          ? 'border-amber-600 bg-amber-500 text-white'
+                          : 'border-amber-300 bg-white text-amber-950 hover:bg-amber-100'
+                      }`}
+                    >
+                      ⚡ {preset}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <input
+                type="text"
+                value={specialConditionDraft}
+                onChange={(e) => setSpecialConditionDraft(e.target.value)}
+                data-testid="english-special-condition-input"
+                placeholder="특별 상황을 직접 입력하세요 (예: 2자리를 요청했는데 연속된 자리가 없음)"
+                className="w-full rounded-xl border border-amber-300 bg-white px-4 py-2.5 text-sm sm:text-base text-slate-900 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-200"
+              />
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  {activeSpecialCondition && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleClearSpecialCondition();
+                        setShowSpecialPanel(false);
+                      }}
+                      className="rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3.5 py-2 text-xs sm:text-sm font-bold text-rose-700"
+                    >
+                      특별 상황 해제
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={applyingSpecial || !specialConditionDraft.trim()}
+                    onClick={() => handleApplySpecialCondition({ triggerReply: false })}
+                    data-testid="english-special-condition-apply-btn"
+                    className="rounded-xl border border-amber-400 bg-white hover:bg-amber-100 px-4 py-2 text-xs sm:text-sm font-bold text-amber-950 disabled:opacity-50"
+                  >
+                    설정만 적용 (다음 턴 반영)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={applyingSpecial || !specialConditionDraft.trim()}
+                    onClick={() => handleApplySpecialCondition({ triggerReply: true })}
+                    data-testid="english-special-condition-trigger-btn"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xs disabled:opacity-50"
+                  >
+                    {applyingSpecial ? (
+                      <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Zap className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>적용 후 상대방 바로 반응</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* 풀와이드 대화창 (대화 글자 1.5배 확대) */}
           <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden flex flex-col min-h-[620px]">
@@ -830,6 +1364,14 @@ export default function EnglishStudyApp({ service }) {
 
                 return (
                   <div key={msg.message_id || idx} className="space-y-2.5">
+                    {msg.special_condition_event && (
+                      <div className="flex justify-center">
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1 text-xs font-bold text-amber-900">
+                          <Zap className="w-3.5 h-3.5 text-amber-600" aria-hidden="true" />
+                          <span>특별 상황 발생: {msg.special_condition_event}</span>
+                        </span>
+                      </div>
+                    )}
                     <div className={`flex ${isUser ? 'justify-end' : 'justify-start'}`}>
                       <div
                         className={`max-w-[88%] rounded-2xl px-5 py-4 text-[22px] sm:text-[24px] leading-relaxed shadow-xs space-y-2.5 ${
@@ -946,7 +1488,7 @@ export default function EnglishStudyApp({ service }) {
                                   fb.alternative_expressions.length > 0 && (
                                     <div className="pt-1.5 border-t border-emerald-200/80 space-y-1.5">
                                       <span className="block text-xs font-bold text-emerald-800">
-                                        같은 뜻의 다른 추천 표현
+                                        방금 말한 문장의 다른 표현 (같은 뜻)
                                       </span>
                                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                         {fb.alternative_expressions.map((alt, aIdx) => (
@@ -1045,33 +1587,38 @@ export default function EnglishStudyApp({ service }) {
               className="border-t border-slate-200 bg-white p-4 sm:p-5 space-y-3.5"
             >
               {recommendedExpressions.length > 0 && showExpressions && (
-                <div
-                  className="grid grid-cols-1 md:grid-cols-2 gap-2.5"
-                  data-testid="english-recommended-expressions-panel"
-                >
-                  {recommendedExpressions.map((expr, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setDraftMessage(expr.en)}
-                      data-testid={`english-recommended-expr-${idx}`}
-                      className="text-left rounded-xl border border-indigo-100 bg-indigo-50/45 hover:border-indigo-300 hover:bg-indigo-50 px-4 py-2.5 space-y-1 transition-colors"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-base font-bold text-slate-900 leading-snug">
-                          {expr.en}
-                        </span>
-                        {expr.nuance && (
-                          <span className="shrink-0 rounded-full bg-white border border-indigo-200 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                            {expr.nuance}
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-indigo-800">
+                    상대방 말에 이어갈 다음 답변 추천 표현 (클릭하면 입력창에 들어갑니다)
+                  </div>
+                  <div
+                    className="grid grid-cols-1 md:grid-cols-2 gap-2.5"
+                    data-testid="english-recommended-expressions-panel"
+                  >
+                    {recommendedExpressions.map((expr, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setDraftMessage(expr.en)}
+                        data-testid={`english-recommended-expr-${idx}`}
+                        className="text-left rounded-xl border border-indigo-100 bg-indigo-50/45 hover:border-indigo-300 hover:bg-indigo-50 px-4 py-2.5 space-y-1 transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <span className="text-base font-bold text-slate-900 leading-snug">
+                            {expr.en}
                           </span>
+                          {expr.nuance && (
+                            <span className="shrink-0 rounded-full bg-white border border-indigo-200 px-2 py-0.5 text-xs font-bold text-indigo-700">
+                              {expr.nuance}
+                            </span>
+                          )}
+                        </div>
+                        {expr.ko && (
+                          <p className="text-xs sm:text-sm text-slate-600">{expr.ko}</p>
                         )}
-                      </div>
-                      {expr.ko && (
-                        <p className="text-xs sm:text-sm text-slate-600">{expr.ko}</p>
-                      )}
-                    </button>
-                  ))}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -1082,8 +1629,8 @@ export default function EnglishStudyApp({ service }) {
                     onClick={() => setShowExpressions((v) => !v)}
                     data-testid="english-expressions-toggle-btn"
                     aria-expanded={showExpressions}
-                    aria-label="추천 표현 보기"
-                    title="추천 표현 보기"
+                    aria-label="다음 답변 추천 표현 보기"
+                    title="다음 답변 추천 표현 보기"
                     className={`relative inline-flex items-center justify-center w-12 h-12 rounded-xl border transition-all shrink-0 ${
                       showExpressions
                         ? 'border-indigo-500 bg-indigo-600 text-white ring-2 ring-indigo-200'
