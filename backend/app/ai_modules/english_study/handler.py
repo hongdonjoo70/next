@@ -52,7 +52,7 @@ _LOCATION_DEFAULT_SCENE_URLS: dict[str, str] = {
     "gym": "/english-scenes/gym_frontdesk.jpg",
     "park": "/english-scenes/park_stroll.jpg",
     "supermarket": "/english-scenes/supermarket_aisle.jpg",
-    "department_store": "/english-scenes/department_store_fashion.svg",
+    "department_store": "/english-scenes/department_store_fashion.jpg",
 }
 
 _SITUATION_SCENE_URLS: dict[str, str] = {
@@ -62,41 +62,41 @@ _SITUATION_SCENE_URLS: dict[str, str] = {
     "airport_3": "/english-scenes/airport_delay.jpg",
     "airport_4": "/english-scenes/airport_baggage.jpg",
     "airport_5": "/english-scenes/airport_dutyfree.jpg",
-    "airport_6": "/english-scenes/airport_dutyfree.jpg",
+    "airport_6": "/english-scenes/airport_date.jpg",
     # Bus Stop
     "bus_stop_1": "/english-scenes/bus_stop_arrivals.jpg",
     "bus_stop_2": "/english-scenes/bus_stop_tickets.jpg",
     "bus_stop_3": "/english-scenes/bus_stop_arrivals.jpg",
     "bus_stop_4": "/english-scenes/bus_stop_arrivals.jpg",
     "bus_stop_5": "/english-scenes/bus_stop_arrivals.jpg",
-    "bus_stop_6": "/english-scenes/bus_stop_arrivals.jpg",
+    "bus_stop_6": "/english-scenes/bus_stop_date.jpg",
     # Taxi Stand & Directions
     "taxi_stand_1": "/english-scenes/taxi_stand.jpg",
     "taxi_stand_2": "/english-scenes/taxi_stand.jpg",
     "taxi_stand_3": "/english-scenes/taxi_stand.jpg",
     "taxi_stand_4": "/english-scenes/taxi_stand.jpg",
     "taxi_stand_5": "/english-scenes/taxi_stand.jpg",
-    "taxi_stand_6": "/english-scenes/taxi_stand.jpg",
+    "taxi_stand_6": "/english-scenes/taxi_stand_date.jpg",
     "directions_1": "/english-scenes/directions.jpg",
     "directions_2": "/english-scenes/directions.jpg",
     "directions_3": "/english-scenes/directions.jpg",
     "directions_4": "/english-scenes/directions.jpg",
     "directions_5": "/english-scenes/directions.jpg",
-    "directions_6": "/english-scenes/directions.jpg",
+    "directions_6": "/english-scenes/directions_date.jpg",
     # Tourist Spot
     "tourist_spot_1": "/english-scenes/tourist_spot_tickets.jpg",
     "tourist_spot_2": "/english-scenes/tourist_spot_photo.jpg",
     "tourist_spot_3": "/english-scenes/tourist_spot_tickets.jpg",
     "tourist_spot_4": "/english-scenes/tourist_spot_lockers.jpg",
     "tourist_spot_5": "/english-scenes/tourist_spot_souvenir.jpg",
-    "tourist_spot_6": "/english-scenes/tourist_spot_photo.jpg",
+    "tourist_spot_6": "/english-scenes/tourist_spot_date.jpg",
     # Restaurant
     "restaurant_1": "/english-scenes/restaurant_host.jpg",
     "restaurant_2": "/english-scenes/restaurant_order.jpg",
     "restaurant_3": "/english-scenes/restaurant_service.jpg",
     "restaurant_4": "/english-scenes/restaurant_service.jpg",
     "restaurant_5": "/english-scenes/restaurant_service.jpg",
-    "restaurant_6": "/english-scenes/restaurant_order.jpg",
+    "restaurant_6": "/english-scenes/restaurant_date.jpg",
     # Pub / Bar
     "pub_bar_1": "/english-scenes/pub_bar_order.jpg",
     "pub_bar_2": "/english-scenes/pub_bar_order.jpg",
@@ -110,7 +110,7 @@ _SITUATION_SCENE_URLS: dict[str, str] = {
     "hotel_3": "/english-scenes/hotel_roomphone.jpg",
     "hotel_4": "/english-scenes/hotel_concierge.jpg",
     "hotel_5": "/english-scenes/hotel_frontdesk.jpg",
-    "hotel_6": "/english-scenes/hotel_frontdesk.jpg",
+    "hotel_6": "/english-scenes/hotel_date.jpg",
     # On the Bus
     "bus_1": "/english-scenes/bus_driver.jpg",
     "bus_2": "/english-scenes/bus_driver.jpg",
@@ -124,57 +124,78 @@ _SITUATION_SCENE_URLS: dict[str, str] = {
     "taxi_3": "/english-scenes/taxi_ride.jpg",
     "taxi_4": "/english-scenes/taxi_dropoff.jpg",
     "taxi_5": "/english-scenes/taxi_payment.jpg",
-    "taxi_6": "/english-scenes/taxi_ride.jpg",
+    "taxi_6": "/english-scenes/taxi_date.jpg",
     # On an Airplane
     "airplane_1": "/english-scenes/airplane_boarding.jpg",
     "airplane_2": "/english-scenes/airplane_meal.jpg",
     "airplane_3": "/english-scenes/airplane_blanket.jpg",
     "airplane_4": "/english-scenes/airplane_blanket.jpg",
     "airplane_5": "/english-scenes/airplane_blanket.jpg",
-    "airplane_6": "/english-scenes/airplane_boarding.jpg",
+    "airplane_6": "/english-scenes/airplane_date.jpg",
     # Amusement Park
     "amusement_park_1": "/english-scenes/amusement_park_info.jpg",
     "amusement_park_2": "/english-scenes/amusement_park_info.jpg",
     "amusement_park_3": "/english-scenes/amusement_park_info.jpg",
     "amusement_park_4": "/english-scenes/amusement_park_info.jpg",
     "amusement_park_5": "/english-scenes/amusement_park_snacks.jpg",
-    "amusement_park_6": "/english-scenes/amusement_park_snacks.jpg",
+    "amusement_park_6": "/english-scenes/amusement_park_date.jpg",
     # Movie Theater
     "movie_theater_1": "/english-scenes/movie_theater_tickets.jpg",
     "movie_theater_2": "/english-scenes/movie_theater_snacks.jpg",
     "movie_theater_3": "/english-scenes/movie_theater_tickets.jpg",
     "movie_theater_4": "/english-scenes/movie_theater_auditorium.jpg",
     "movie_theater_5": "/english-scenes/movie_theater_auditorium.jpg",
-    "movie_theater_6": "/english-scenes/movie_theater_auditorium.jpg",
+    "movie_theater_6": "/english-scenes/movie_theater_date.jpg",
     # Gym / Fitness Center
     "gym_1": "/english-scenes/gym_frontdesk.jpg",
     "gym_2": "/english-scenes/gym_workout.jpg",
     "gym_3": "/english-scenes/gym_workout.jpg",
     "gym_4": "/english-scenes/gym_studio.jpg",
     "gym_5": "/english-scenes/gym_frontdesk.jpg",
-    "gym_6": "/english-scenes/gym_workout.jpg",
+    "gym_6": "/english-scenes/gym_date.jpg",
     # Park
     "park_1": "/english-scenes/park_stroll.jpg",
     "park_2": "/english-scenes/park_rental.jpg",
     "park_3": "/english-scenes/park_stroll.jpg",
     "park_4": "/english-scenes/park_foodtruck.jpg",
     "park_5": "/english-scenes/park_stroll.jpg",
-    "park_6": "/english-scenes/park_stroll.jpg",
+    "park_6": "/english-scenes/park_date.jpg",
     # Supermarket / Mart
     "supermarket_1": "/english-scenes/supermarket_aisle.jpg",
     "supermarket_2": "/english-scenes/supermarket_produce.jpg",
     "supermarket_3": "/english-scenes/supermarket_aisle.jpg",
     "supermarket_4": "/english-scenes/supermarket_checkout.jpg",
     "supermarket_5": "/english-scenes/supermarket_checkout.jpg",
-    "supermarket_6": "/english-scenes/supermarket_produce.jpg",
+    "supermarket_6": "/english-scenes/supermarket_date.jpg",
     # Department Store
-    "department_store_1": "/english-scenes/department_store_fashion.svg",
-    "department_store_2": "/english-scenes/department_store_lobby.svg",
-    "department_store_3": "/english-scenes/department_store_fashion.svg",
-    "department_store_4": "/english-scenes/department_store_lobby.svg",
-    "department_store_5": "/english-scenes/department_store_lobby.svg",
-    "department_store_6": "/english-scenes/department_store_date.svg",
+    "department_store_1": "/english-scenes/department_store_fashion.jpg",
+    "department_store_2": "/english-scenes/department_store_lobby.jpg",
+    "department_store_3": "/english-scenes/department_store_fashion.jpg",
+    "department_store_4": "/english-scenes/department_store_lobby.jpg",
+    "department_store_5": "/english-scenes/department_store_lobby.jpg",
+    "department_store_6": "/english-scenes/department_store_date.jpg",
 }
+
+_DATE_SCENE_BY_LOCATION: dict[str, str] = {
+    "airport": "/english-scenes/airport_date.jpg",
+    "bus_stop": "/english-scenes/bus_stop_date.jpg",
+    "taxi_stand": "/english-scenes/taxi_stand_date.jpg",
+    "directions": "/english-scenes/directions_date.jpg",
+    "tourist_spot": "/english-scenes/tourist_spot_date.jpg",
+    "restaurant": "/english-scenes/restaurant_date.jpg",
+    "pub_bar": "/english-scenes/pub_bar_smalltalk.jpg",
+    "hotel": "/english-scenes/hotel_date.jpg",
+    "bus": "/english-scenes/bus_passenger.jpg",
+    "taxi": "/english-scenes/taxi_date.jpg",
+    "airplane": "/english-scenes/airplane_date.jpg",
+    "amusement_park": "/english-scenes/amusement_park_date.jpg",
+    "movie_theater": "/english-scenes/movie_theater_date.jpg",
+    "gym": "/english-scenes/gym_date.jpg",
+    "park": "/english-scenes/park_date.jpg",
+    "supermarket": "/english-scenes/supermarket_date.jpg",
+    "department_store": "/english-scenes/department_store_date.jpg",
+}
+_DATE_KEYWORDS = ("데이트", "이성친구", "커플", "연인", "date partner", "romantic", "couple", "on a date", "dinner date", "movie date", "picnic date")
 
 _LOCATION_KEYWORD_SCENES: dict[str, list[tuple[tuple[str, ...], str]]] = {
     "airport": [
@@ -235,8 +256,8 @@ _LOCATION_KEYWORD_SCENES: dict[str, list[tuple[tuple[str, ...], str]]] = {
         (("계산", "셀프", "봉투", "결제", "영수증", "교환", "환불", "파손", "고객센터", "checkout", "cashier", "bag", "pay", "receipt", "refund", "exchange", "damaged"), "/english-scenes/supermarket_checkout.jpg"),
     ],
     "department_store": [
-        (("데이트", "이성친구", "커플", "기념일", "date", "couple", "partner", "romantic"), "/english-scenes/department_store_date.svg"),
-        (("화장품", "향수", "테스터", "샘플", "안내", "층", "택스", "면세", "푸드", "디저트", "보냉", "cosmetic", "perfume", "beauty", "tax refund", "concierge", "directory", "dessert", "food hall"), "/english-scenes/department_store_lobby.svg"),
+        (("데이트", "이성친구", "커플", "기념일", "date", "couple", "partner", "romantic"), "/english-scenes/department_store_date.jpg"),
+        (("화장품", "향수", "테스터", "샘플", "안내", "층", "택스", "면세", "푸드", "디저트", "보냉", "cosmetic", "perfume", "beauty", "tax refund", "concierge", "directory", "dessert", "food hall"), "/english-scenes/department_store_lobby.jpg"),
     ],
 }
 
@@ -253,6 +274,9 @@ def _resolve_preset_scene_url(location_id: str, situation: dict[str, Any]) -> st
         str(situation.get(k) or "")
         for k in ("title_ko", "title_en", "partner_role", "description_ko")
     ).lower()
+    if location_id in _DATE_SCENE_BY_LOCATION and any(kw in combined for kw in _DATE_KEYWORDS):
+        return _DATE_SCENE_BY_LOCATION[location_id]
+
     for keywords, url in _LOCATION_KEYWORD_SCENES.get(location_id, []):
         if any(kw in combined for kw in keywords):
             return url

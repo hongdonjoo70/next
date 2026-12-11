@@ -265,7 +265,26 @@ def test_english_study_generate_situations_and_roleplay_with_natural_examples(cl
         headers=headers,
     )
     assert dept_date.status_code == 200
-    assert dept_date.json()["result"]["preset_scene_url"] == "/english-scenes/department_store_date.svg"
+    assert dept_date.json()["result"]["preset_scene_url"] == "/english-scenes/department_store_date.jpg"
+
+    # Check restaurant & movie_theater dedicated date scenes
+    rest_date = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "restaurant",
+            "situation": {
+                "id": "restaurant_6",
+                "title_ko": "💕 이성친구와 레스토랑 데이트",
+                "title_en": "Romantic dinner date",
+                "partner_role": "Date Partner",
+            },
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert rest_date.status_code == 200
+    assert rest_date.json()["result"]["preset_scene_url"] == "/english-scenes/restaurant_date.jpg"
     assert len(s_data["recommended_expressions"]) >= 3
     assert all(
         expr.get("en") and expr.get("ko") and expr.get("nuance")
