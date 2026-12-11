@@ -52,6 +52,12 @@ test.describe('Standalone Frog Pond Adventure Game Spec (app-08)', () => {
     await expect(page.getByTestId('aqua-hud-time-limit')).toContainText('남은 시간');
     await expect(page.getByTestId('aqua-info-modal')).toHaveCount(0);
 
+    // Starts paused on GAME START overlay; movement before clicking GAME START is ignored
+    await expect(page.getByTestId('aqua-start-overlay')).toBeVisible();
+    await expect(page.getByTestId('aqua-start-btn')).toHaveText(/GAME START/i);
+    await page.getByTestId('aqua-dpad-right').click();
+    await expect(board).toHaveAttribute('data-temp-water-count', '0');
+
     // Verify frog hop strip, cobra slither strip, 8 prey bugs, and 3 rock sprites are served cleanly
     for (const assetPath of [
       '/frog-game/meadow_bg.png',
@@ -95,6 +101,10 @@ test.describe('Standalone Frog Pond Adventure Game Spec (app-08)', () => {
     await page.getByTestId('aqua-info-close-btn').click();
     await expect(page.getByTestId('aqua-info-modal')).toHaveCount(0);
 
+    // Click GAME START to begin playing!
+    await page.getByTestId('aqua-start-btn').click();
+    await expect(page.getByTestId('aqua-start-overlay')).toHaveCount(0);
+
     // 2) Move frog from water (2,2) -> (2,3) -> down into empty ground (3,3): creates distinct temporary 3s trail water
     await page.getByTestId('aqua-dpad-right').click();
     await page.getByTestId('aqua-dpad-down').click();
@@ -105,6 +115,20 @@ test.describe('Standalone Frog Pond Adventure Game Spec (app-08)', () => {
     // 3) Staying on temporary water for >3s evaporates water -> Game Over + AI auto-generates next stage!
     await expect(page.getByTestId('aqua-result-overlay')).toBeVisible({ timeout: 6000 });
     await expect(page.getByTestId('aqua-result-outcome')).toHaveText('Game Over');
+    await expect(page.getByTestId('aqua-overlay-ai-ready-note')).toBeVisible({ timeout: 5000 });
+
+    // Verify option to return to initial GAME START screen on Game Over, then start again
+    await expect(page.getByTestId('aqua-return-start-btn')).toBeVisible();
+    await page.getByTestId('aqua-return-start-btn').click();
+    await expect(page.getByTestId('aqua-result-overlay')).toHaveCount(0);
+    await expect(page.getByTestId('aqua-start-overlay')).toBeVisible();
+    await page.getByTestId('aqua-start-btn').click();
+    await expect(page.getByTestId('aqua-start-overlay')).toHaveCount(0);
+
+    // Trigger Game Over once more to proceed with AI auto-generated stage verification
+    await page.getByTestId('aqua-dpad-right').click();
+    await page.getByTestId('aqua-dpad-down').click();
+    await expect(page.getByTestId('aqua-result-overlay')).toBeVisible({ timeout: 6000 });
     await expect(page.getByTestId('aqua-overlay-ai-ready-note')).toBeVisible({ timeout: 5000 });
 
     // Start the AI auto-generated stage -> AI 생성 tag appears & AI note visible inside '게임정보 확인'

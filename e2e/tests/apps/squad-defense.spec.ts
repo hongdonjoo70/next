@@ -52,6 +52,12 @@ test.describe('Standalone Squad Rush Defense Game Spec (app-07)', () => {
     await expect(page.getByTestId('squad-hud-firerate')).toContainText('1.00×');
     await expect(page.getByTestId('squad-hud-damage')).toContainText('1.00×');
 
+    // Starts paused on GAME START overlay until clicked
+    await expect(page.getByTestId('squad-start-overlay')).toBeVisible();
+    await expect(page.getByTestId('squad-start-btn')).toHaveText(/GAME START/i);
+    await page.getByTestId('squad-start-btn').click();
+    await expect(page.getByTestId('squad-start-overlay')).toHaveCount(0);
+
     // Open '게임정보 확인' modal -> verify 5 Monster Guide + 3 Ally Class portraits load cleanly, then close
     await page.getByTestId('squad-info-toggle-btn').click();
     await expect(page.getByTestId('squad-info-modal')).toBeVisible();

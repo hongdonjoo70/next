@@ -123,6 +123,7 @@ export default function SquadDefenseApp({ service }) {
   const [recentRuns, setRecentRuns] = useState([]);
 
   const [stage, setStage] = useState(null);
+  const initialStageRef = useRef(null);
   const [generatingAiStage, setGeneratingAiStage] = useState(false);
   const [pendingAiStage, setPendingAiStage] = useState(null);
   const [aiNoteBanner, setAiNoteBanner] = useState('');
@@ -166,7 +167,7 @@ export default function SquadDefenseApp({ service }) {
 
   // React HUD snapshot synced from 60fps simulation ref
   const [hud, setHud] = useState({
-    status: 'playing', // 'playing' | 'cleared' | 'gameover'
+    status: 'ready', // 'ready' | 'playing' | 'cleared' | 'gameover'
     squadCount: 1,
     weaponId: 'rifleman',
     weaponName: '총병 (소총)',
@@ -258,13 +259,13 @@ export default function SquadDefenseApp({ service }) {
   }, []);
 
   const loadStageIntoSim = useCallback(
-    (nextStage, { weaponsMapOverride = null } = {}) => {
+    (nextStage, { weaponsMapOverride = null, autoPlay = true } = {}) => {
       if (!nextStage) return;
       const prev = simRef.current;
       const weaponsById = weaponsMapOverride || prev.weaponsById;
       // Every new/restarted Stage always resets squad count (1) and gun/weapon stats to baseline (총병)
       simRef.current = {
-        status: 'playing',
+        status: autoPlay ? 'playing' : 'ready',
         stage: nextStage,
         weaponsById,
         elapsed: 0,
@@ -305,6 +306,21 @@ export default function SquadDefenseApp({ service }) {
     },
     [syncHudFromSim]
   );
+
+  const handleStartGame = useCallback(() => {
+    const s = simRef.current;
+    if (!s.stage) return;
+    s.status = 'playing';
+    s.moveDir = 0;
+    s.pointerTargetX = null;
+    syncHudFromSim();
+  }, [syncHudFromSim]);
+
+  const handleReturnToStart = useCallback(() => {
+    const baseStage = initialStageRef.current || stage;
+    if (!baseStage) return;
+    loadStageIntoSim(baseStage, { autoPlay: false });
+  }, [stage, loadStageIntoSim]);
 
   const handleRequestAiNextStage = useCallback(
     async ({
@@ -410,9 +426,10 @@ export default function SquadDefenseApp({ service }) {
           model: res?.model || '',
         });
         if (res?.initial_stage) {
+          initialStageRef.current = res.initial_stage;
           loadStageIntoSim(res.initial_stage, {
-            keepUpgrades: false,
             weaponsMapOverride: wMap,
+            autoPlay: false,
           });
         }
       })
@@ -451,6 +468,7 @@ export default function SquadDefenseApp({ service }) {
     const onKeyDown = (e) => {
       const tag = (e.target?.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (simRef.current.status !== 'playing') return;
       if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
         e.preventDefault();
         simRef.current.pointerTargetX = null;
@@ -1975,6 +1993,51 @@ export default function SquadDefenseApp({ service }) {
               className="mx-auto block w-full max-w-[1080px] rounded-xl cursor-ew-resize touch-none"
             />
 
+            {/* 게임 시작 대기 오버레이 (GAME START 클릭 시 전투 시작) */}
+            {hud.status === 'ready' && (
+              <div
+                data-testid="squad-start-overlay"
+                className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-slate-950/70 backdrop-blur-xs p-4"
+              >
+                <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl p-6 text-center space-y-5">
+                  <div className="flex justify-center">
+                    <span className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-rose-100 text-rose-700 shadow-inner">
+                      <Crosshair className="w-9 h-9" aria-hidden="true" />
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    <span className="inline-block rounded-full bg-rose-50 border border-rose-200 px-3 py-0.5 text-xs font-bold text-rose-700">
+                      Stage {stage.stage_number} · {stage.title}
+                    </span>
+                    <h3 className="text-2xl font-extrabold text-slate-900">몬스터 디펜스</h3>
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                      아군 스쿼드를 좌우로 움직여 진격하는 몬스터와 장애물을 돌파하고,
+                      보물 상자를 깨서 아군 수와 화력을 강화하세요!
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={handleStartGame}
+                      data-testid="squad-start-btn"
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-3.5 text-base font-extrabold text-white hover:bg-rose-700 transition-colors shadow-md"
+                    >
+                      <Play className="w-5 h-5 fill-current" aria-hidden="true" />
+                      <span>GAME START</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowGameInfo(true)}
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>게임정보 · 조작법 먼저 확인</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* 스테이지 종료(Clear / Game Over) 결과 오버레이 */}
             {(hud.status === 'cleared' || hud.status === 'gameover') && (
               <div
@@ -2074,11 +2137,21 @@ export default function SquadDefenseApp({ service }) {
 
                     <button
                       type="button"
-                      onClick={() => loadStageIntoSim(stage, { keepUpgrades: false })}
+                      onClick={() => loadStageIntoSim(stage, { autoPlay: true })}
                       className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>현재 스테이지 다시 도전</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleReturnToStart}
+                      data-testid="squad-return-start-btn"
+                      className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors"
+                    >
+                      <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>첫 화면으로 돌아가기 (GAME START)</span>
                     </button>
                   </div>
                 </div>
