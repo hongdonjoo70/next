@@ -248,7 +248,35 @@ def _model_info_dict(client) -> dict[str, str]:
         "model": client.default_model,
         "embedding_provider": client.embedding_provider,
         "embedding_model": client.embedding_model,
+        "speech_provider": client.speech_provider,
+        "speech_model": client.speech_model,
     }
+
+
+_KANA_RE = re.compile(r"[぀-ヿ]")
+_HANGUL_SPEECH_RE = re.compile(r"[가-힣]")
+
+
+_SPEECH_SCRIPT_RATIO = 0.3
+
+
+def _detect_speech_language(text: str) -> str:
+    """Rough language guess for read-aloud: ko (Hangul) / ja (Kana) / en (default).
+
+    Decided by the share of letters, so a Korean reader name inside an English
+    discussion message does not switch the whole message to Korean.
+    """
+    sample = (text or "")[:400]
+    letters = sum(1 for ch in sample if ch.isalpha())
+    if not letters:
+        return "en"
+    hangul = len(_HANGUL_SPEECH_RE.findall(sample))
+    kana = len(_KANA_RE.findall(sample))
+    if hangul / letters >= _SPEECH_SCRIPT_RATIO:
+        return "ko"
+    if kana and kana / letters >= _SPEECH_SCRIPT_RATIO / 3:
+        return "ja"
+    return "en"
 
 
 async def _embed_one(client, text: str, input_type: str = "passage") -> list[float]:
@@ -1239,6 +1267,25 @@ async def run_reading_club(payload: dict[str, Any], user_id: int) -> dict[str, A
                 "blocked_future_chapters": spoiler_policy["blocked_future_chapters"],
                 "allowed_future_chapters": spoiler_policy["allowed_future_chapters"],
             },
+            **_model_info_dict(client),
+        }
+
+    if action == "speak":
+        # Read-aloud (chapter sentence or discussion message) via the same TTS path as English study
+        src_text = str(payload.get("text") or "").strip()
+        if not src_text:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="읽어줄 문장이 비어 있습니다.",
+            )
+        language = str(payload.get("language") or "").strip().lower() or _detect_speech_language(src_text)
+        gender = "male" if str(payload.get("gender") or "").strip().lower() == "male" else "female"
+        speech_res = await client.generate_speech(text=src_text, gender=gender, language=language)
+        return {
+            "action": "speak",
+            "host_storage_enabled": False,
+            **speech_res,
+            "language": language,
             **_model_info_dict(client),
         }
 

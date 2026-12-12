@@ -25,9 +25,11 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
 import { callReadingClub } from './api';
+import { ChapterReadAloudPanel, useReadAloud } from './ReadAloud';
 import { useAuth } from '../../context/AuthContext';
 import {
   checkDirectoryPermission,
@@ -182,8 +184,18 @@ export default function ReadingClubApp({ service }) {
       model: res.model || prev.model,
       embedding_provider: res.embedding_provider || prev.embedding_provider,
       embedding_model: res.embedding_model || prev.embedding_model,
+      speech_provider: res.speech_provider || prev.speech_provider,
+      speech_model: res.speech_model || prev.speech_model,
     }));
   }, []);
+
+  // 챕터 전체 읽어주기 · 토론 메시지 읽어주기 (영어 공부와 같은 TTS API)
+  const readAloud = useReadAloud(slug, applyModelInfo);
+  const stopReadAloud = readAloud.stop;
+  const [activeChapterText, setActiveChapterText] = useState('');
+  useEffect(() => {
+    stopReadAloud();
+  }, [selectedChapterIdx, stopReadAloud]);
 
   const syncBookInList = useCallback((updatedBook) => {
     if (!updatedBook) return;
@@ -504,6 +516,7 @@ export default function ReadingClubApp({ service }) {
         buildPreviousChaptersPayload(activeBook, chapterIndex, ''),
       ]);
 
+      setActiveChapterText(chapterText || '');
       const existingChapterMsgs = (discData.messages || []).filter(
         (m) => Number(m.chapter_index) === chapterIndex
       );
@@ -941,6 +954,18 @@ export default function ReadingClubApp({ service }) {
                 {modelInfo.embedding_model}
               </span>
             </span>
+            {modelInfo.speech_model && (
+              <span
+                data-testid="reading-speech-model-badge"
+                className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-sky-800 font-semibold"
+              >
+                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  Speech: {(modelInfo.speech_provider || 'openai').toUpperCase()} ·{' '}
+                  {modelInfo.speech_model}
+                </span>
+              </span>
+            )}
           </div>
         </div>
 
@@ -1567,6 +1592,23 @@ export default function ReadingClubApp({ service }) {
                     </div>
                   )}
 
+                  {/* 챕터 전체 읽어주기 (한 문장씩) */}
+                  {!loadingChapter && (
+                    <ChapterReadAloudPanel
+                      player={readAloud}
+                      chapterText={activeChapterText}
+                      chapterKey={`${activeBook?.folder_name || ''}-${selectedChapterIdx}`}
+                    />
+                  )}
+                  {readAloud.notice && (
+                    <div
+                      data-testid="reading-readaloud-notice"
+                      className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs sm:text-sm font-medium text-amber-900"
+                    >
+                      {readAloud.notice}
+                    </div>
+                  )}
+
                   {/* 대화 진행 상태 표시 (1가지 관점씩 순차 진행 -> 추가 토론 확인 -> 완료) */}
                   <div
                     data-testid="reading-pacing-bar"
@@ -1681,6 +1723,27 @@ export default function ReadingClubApp({ service }) {
                                   </button>
                                 )}
 
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    readAloud.speak(msg.text, `msg-${msg.message_id}`, {
+                                      // 책 설정 언어(en/ko/ja...)를 우선 사용, 없으면 글자 비율로 자동 판단
+                                      language: ['en', 'ko', 'ja', 'fr', 'es'].includes(msg.language) ? msg.language : undefined,
+                                    })
+                                  }
+                                  data-testid={`reading-speak-btn-${msg.message_id}`}
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs sm:text-sm font-bold text-sky-800 hover:bg-sky-100"
+                                >
+                                  {readAloud.loadingKey === `msg-${msg.message_id}` ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {readAloud.speakingKey === `msg-${msg.message_id}` ? '읽기 멈춤' : '읽어주기'}
+                                  </span>
+                                </button>
+
                                 {msg.retrieved_previous_chapters?.length > 0 && (
                                   <span
                                     data-testid={`reading-retrieved-prev-${msg.message_id}`}
@@ -1701,8 +1764,21 @@ export default function ReadingClubApp({ service }) {
                                 data-testid={`reading-ko-translation-${msg.message_id}`}
                                 className="rounded-xl border border-teal-200 bg-teal-50/70 p-3 text-sm sm:text-base text-slate-800 whitespace-pre-wrap leading-relaxed"
                               >
-                                <span className="block text-xs font-bold text-teal-800 mb-1">
-                                  한국어 번역
+                                <span className="flex items-center justify-between gap-2 text-xs font-bold text-teal-800 mb-1">
+                                  <span>한국어 번역</span>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      readAloud.speak(msg.korean_translation, `ko-${msg.message_id}`, {
+                                        language: 'ko',
+                                      })
+                                    }
+                                    data-testid={`reading-ko-speak-btn-${msg.message_id}`}
+                                    className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2 py-0.5 font-bold text-teal-800 hover:bg-teal-100"
+                                  >
+                                    <Volume2 className="w-3 h-3" aria-hidden="true" />
+                                    {readAloud.speakingKey === `ko-${msg.message_id}` ? '멈춤' : '번역 읽기'}
+                                  </button>
                                 </span>
                                 {msg.korean_translation}
                               </div>

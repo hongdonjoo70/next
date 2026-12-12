@@ -495,3 +495,70 @@ def test_unnatural_sentence_clarification_in_english_and_korean(client):
     ).json()["result"]
     assert awk_ko["assistant_message"]["text"].startswith("혹시 ")
     assert "이런 이야기를 원하시는 것인가요?" in awk_ko["assistant_message"]["text"]
+
+
+# ---------------------------------------------------------------------------
+# Read-aloud (chapter sentence-by-sentence + discussion messages): same TTS path as English study
+# ---------------------------------------------------------------------------
+
+
+def test_reading_club_speak_reads_sentence_in_mock_mode(client):
+    headers = _register_and_login(client, "reading_speak_user")
+    res = client.post(
+        "/api/ai-apps/app-10/run",
+        json={"action": "speak", "text": "At dawn, Elena stood on the wooden pier.", "gender": "male"},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    data = res.json()["result"]
+    assert data["action"] == "speak"
+    assert data["language"] == "en"
+    assert data["gender"] == "male"
+    assert "speech_provider" in data and "speech_model" in data
+
+    ko = client.post(
+        "/api/ai-apps/app-10/run",
+        json={"action": "speak", "text": "새벽에 엘레나는 부두에 서 있었다."},
+        headers=headers,
+    ).json()["result"]
+    assert ko["language"] == "ko"
+    assert ko["gender"] == "female"
+
+
+def test_reading_club_speak_rejects_empty_text(client):
+    headers = _register_and_login(client, "reading_speak_empty")
+    res = client.post(
+        "/api/ai-apps/app-10/run", json={"action": "speak", "text": "   "}, headers=headers
+    )
+    assert res.status_code == 400
+    assert "읽어줄 문장이 비어" in res.json()["detail"]
+
+
+def test_reading_club_speech_language_detection():
+    from app.ai_modules.reading_club.handler import _detect_speech_language
+
+    assert _detect_speech_language("Hello there.") == "en"
+    assert _detect_speech_language("안녕하세요. 반갑습니다.") == "ko"
+    assert _detect_speech_language("吾輩は猫である。") == "ja"
+    # 영어 토론 메시지 속 한글 이름 때문에 한국어로 바뀌지 않아야 합니다.
+    assert _detect_speech_language("홍길동, what do you think Elena felt when she saw the lighthouse?") == "en"
+    assert _detect_speech_language("엘레나는 등대를 보며 어떤 기분이었을까요? Elena") == "ko"
+
+
+def test_reading_club_has_speech_slot():
+    from app.core.service_model_specs import SERVICE_MODEL_SPECS
+
+    spec = next(s for s in SERVICE_MODEL_SPECS if s["service_key"] == "app-10")
+    assert any(slot["slot_key"] == "speech" for slot in spec["slots"])
+
+
+def test_magpie_without_korean_voice_falls_back_to_browser_voice():
+    import asyncio
+
+    from app.core.openai_client import ActiveAIConfig, OpenAIClientWrapper
+
+    wrapper = OpenAIClientWrapper(ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-10"))
+    res = asyncio.run(wrapper._synthesize_magpie(text="안녕하세요", language="ko", gender="female", tone="calm"))
+    assert res["is_fallback"] is True
+    assert res["audio_url"] is None
+    assert "브라우저 기본 음성" in res["fallback_notice"]

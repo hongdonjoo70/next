@@ -169,6 +169,12 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
                 "kind": "embedding",
                 "description": "같은 책의 다른 챕터 토론 내용을 로컬 디스크 벡터로 저장·검색하는 데 사용됩니다.",
             },
+            {
+                "slot_key": "speech",
+                "label": "챕터 · 토론 읽어주기 (Speech / TTS) 모델",
+                "kind": "speech",
+                "description": "챕터 본문을 한 문장씩 읽어주고 토론 메시지를 읽어줍니다. NVIDIA API Key가 있으면 영어 공부와 같은 NVIDIA Magpie TTS를 기본 사용합니다.",
+            },
         ],
     },
     {
@@ -404,8 +410,8 @@ def resolve_openai_service_default(service_key: Optional[str], slot_key: str) ->
     )
 
 
-# Language-study apps (English/French/Japanese/Spanish) speak through NVIDIA Magpie TTS by default
-MAGPIE_DEFAULT_SPEECH_SERVICES: set[str] = {"app-11", "app-13", "app-14", "app-15"}
+# Reading club + language-study apps (English/French/Japanese/Spanish) speak through NVIDIA Magpie TTS by default
+MAGPIE_DEFAULT_SPEECH_SERVICES: set[str] = {"app-10", "app-11", "app-13", "app-14", "app-15"}
 
 
 def resolve_default_slot_provider(

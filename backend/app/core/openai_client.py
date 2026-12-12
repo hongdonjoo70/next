@@ -856,9 +856,26 @@ class OpenAIClientWrapper:
     ) -> dict[str, Any]:
         """Synthesize speech via NVIDIA Magpie TTS (NVCF Riva HTTP /v1/audio/synthesize)."""
         settings = get_settings()
-        lang_code, female_voice, male_voice = MAGPIE_VOICES.get(
-            (language or "en").strip().lower(), MAGPIE_VOICES["en"]
-        )
+        lang_key = (language or "en").strip().lower()
+        if lang_key not in MAGPIE_VOICES:
+            # e.g. Korean: no Magpie voice configured -> let the browser's own voice read it
+            return {
+                "audio_url": None,
+                "mime_type": None,
+                "speech_provider": "nvidia",
+                "speech_model": self._speech_model,
+                "voice": None,
+                "language": lang_key,
+                "gender": gender,
+                "tone": tone,
+                "base_url": settings.NVIDIA_TTS_URL.strip(),
+                "is_mock": False,
+                "is_fallback": True,
+                "fallback_notice": (
+                    f"NVIDIA Magpie TTS에 '{lang_key}' 언어 음성이 없어 브라우저 기본 음성으로 읽어 드립니다."
+                ),
+            }
+        lang_code, female_voice, male_voice = MAGPIE_VOICES[lang_key]
         target_voice = (
             str(voice).strip()
             if voice and str(voice).strip().startswith("Magpie")

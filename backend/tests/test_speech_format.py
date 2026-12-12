@@ -122,7 +122,7 @@ def test_language_study_speech_defaults_to_nvidia_magpie_when_key_configured(mon
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test-key-0001")
     get_settings.cache_clear()
     try:
-        for slug in ("app-11", "app-13", "app-14", "app-15"):
+        for slug in ("app-10", "app-11", "app-13", "app-14", "app-15"):
             cfg = ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key=slug)
             wrapper = OpenAIClientWrapper(cfg)
             assert wrapper.speech_provider == "nvidia"
@@ -138,7 +138,7 @@ def test_language_study_speech_defaults_to_nvidia_magpie_when_key_configured(mon
         assert OpenAIClientWrapper(cfg).speech_provider == "openai"
 
         # Other services keep following the global provider
-        cfg = ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-10")
+        cfg = ActiveAIConfig(provider="custom", model="gpt-oss-120b", service_key="app-01")
         assert OpenAIClientWrapper(cfg).speech_provider == "custom"
     finally:
         get_settings.cache_clear()
@@ -163,7 +163,7 @@ def test_ai_settings_screen_shows_magpie_for_language_study_speech(client, monke
         res = client.get("/api/ai-settings/me", headers={"Authorization": f"Bearer {token}"})
         assert res.status_code == 200
         specs = {s["service_key"]: s for s in res.json()["service_specs"]}
-        for slug in ("app-11", "app-13", "app-14", "app-15"):
+        for slug in ("app-10", "app-11", "app-13", "app-14", "app-15"):
             speech = next(sl for sl in specs[slug]["slots"] if sl["slot_key"] == "speech")
             assert speech["effective_provider"] == "nvidia"
             assert speech["effective_model"] == "magpie-tts-multilingual"
