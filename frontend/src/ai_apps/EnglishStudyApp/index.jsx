@@ -392,8 +392,9 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
     setNoticeMsg(`직접 입력한 상황 '${raw}'이(가) 선택되었습니다.`);
   };
 
+  // fallbackUrl: 생성 실패 시 대체 삽화 대신 보여 줄 기존 장소 그림 (있을 때)
   const requestAiSceneImage = useCallback(
-    async (locObj, sitObj) => {
+    async (locObj, sitObj, fallbackUrl = '') => {
       if (!locObj || !sitObj) return;
       setGeneratingScene(true);
       setSceneFallbackNotice('');
@@ -403,7 +404,10 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
           situation: sitObj,
         });
         applyModelInfo(imgRes);
-        if (imgRes?.image_url) {
+        if (imgRes?.is_fallback && fallbackUrl) {
+          setSceneImageUrl(fallbackUrl);
+          setSceneIsAiGenerated(false);
+        } else if (imgRes?.image_url) {
           setSceneImageUrl(imgRes.image_url);
           setSceneIsAiGenerated(true);
         }
@@ -414,6 +418,10 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
           setSceneFallbackNotice(imgRes.fallback_notice);
         }
       } catch (err) {
+        if (fallbackUrl) {
+          setSceneImageUrl(fallbackUrl);
+          setSceneIsAiGenerated(false);
+        }
         setSceneFallbackNotice(
           err.response?.data?.detail || 'AI 장면 그림을 생성하지 못했습니다.'
         );
@@ -493,7 +501,7 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
       if (res?.requires_ai_scene_image || !res?.preset_scene_url) {
         setSceneImageUrl('');
         setSceneIsAiGenerated(false);
-        requestAiSceneImage(res.location, res.situation);
+        requestAiSceneImage(res.location, res.situation, res?.preset_scene_url || '');
       } else {
         setSceneImageUrl(res.preset_scene_url);
         setSceneIsAiGenerated(false);
@@ -1479,7 +1487,11 @@ export default function EnglishStudyApp({ service, language = 'en' }) {
                   <button
                     type="button"
                     onClick={() =>
-                      requestAiSceneImage(activeSession?.location, activeSession?.situation)
+                      requestAiSceneImage(
+                        activeSession?.location,
+                        activeSession?.situation,
+                        sceneImageUrl
+                      )
                     }
                     disabled={generatingScene}
                     data-testid="english-generate-scene-btn"

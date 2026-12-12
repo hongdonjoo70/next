@@ -20,7 +20,7 @@ os.environ["ADMIN_PASSWORD"] = "PytestAdmin!123"
 # production (model names, news count, real API keys) must not change test expectations.
 from app.core.config import Settings as _Settings  # noqa: E402
 
-for _name in ("OPENAI_DEFAULT_MODEL", "OPENAI_IMAGE_MODEL", "RSS_NEWS_LIMIT"):
+for _name in ("OPENAI_DEFAULT_MODEL", "OPENAI_IMAGE_MODEL", "NVIDIA_IMAGE_MODEL", "NVIDIA_VISION_MODEL", "RSS_NEWS_LIMIT"):
     os.environ[_name] = str(_Settings.model_fields[_name].default)
 # Never use a real NVIDIA key in tests (tests that need one set a fake key themselves)
 os.environ["NVIDIA_API_KEY"] = ""

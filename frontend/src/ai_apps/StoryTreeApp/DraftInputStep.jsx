@@ -303,7 +303,7 @@ export default function DraftInputStep({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
             <div className="text-[11px] text-slate-500">
-              그림 생성: <strong>AI 모델 영문 번역 → 삽화 생성</strong> (OPENAI: gpt-image-2.5-flare · NVIDIA/Custom: Qwen-Image)
+              그림 생성: <strong>AI 모델 영문 번역 → 삽화 생성</strong> (OPENAI: gpt-image-2.5-flare · NVIDIA: FLUX.3 [klein] · Custom: Qwen-Image)
             </div>
             <button
               type="submit"

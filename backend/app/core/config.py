@@ -58,9 +58,16 @@ class Settings(BaseSettings):
         "nvidia/llama-3.1-nemotron-70b-instruct,"
         "qwen/qwen2.5-72b-instruct"
     )
-    NVIDIA_IMAGE_MODEL: str = "Qwen-Image"
+    # NVIDIA GenAI image model, called at {NVIDIA_GENAI_BASE_URL}/{NVIDIA_IMAGE_MODEL}
+    NVIDIA_IMAGE_MODEL: str = "black-forest-labs/flux-3-image-klein"
+    NVIDIA_GENAI_BASE_URL: str = "https://ai.api.nvidia.com/v1/genai"
+    NVIDIA_IMAGE_STEPS: int = 50
     NVIDIA_EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-8b"
-    NVIDIA_VISION_MODEL: str = "qwen3-v1-32b"
+    # NVIDIA VLM (image understanding), called at {NVIDIA_VLM_BASE_URL}/{NVIDIA_VISION_MODEL}
+    NVIDIA_VISION_MODEL: str = "google/paligemma"
+    NVIDIA_VLM_BASE_URL: str = "https://ai.api.nvidia.com/v1/vlm"
+    NVIDIA_VISION_MAX_TOKENS: int = 512
+    NVIDIA_VISION_TOP_P: float = 0.7
     NVIDIA_SPEECH_MODEL: str = ""
     # NVIDIA Magpie TTS (NVCF Riva HTTP endpoint) used for language-study speech
     NVIDIA_TTS_URL: str = (
@@ -175,9 +182,9 @@ class Settings(BaseSettings):
                 "api_key_configured": self.is_key_configured(self.NVIDIA_API_KEY),
                 "default_base_url": self.NVIDIA_BASE_URL.strip() or "https://integrate.api.nvidia.com/v1",
                 "default_model": self.NVIDIA_DEFAULT_MODEL.strip(),
-                "image_model": self.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image",
+                "image_model": self.NVIDIA_IMAGE_MODEL.strip() or "black-forest-labs/flux-3-image-klein",
                 "embedding_model": self.NVIDIA_EMBEDDING_MODEL.strip() or "nvidia/nemotron-3.5-embed-8b",
-                "vision_model": self.NVIDIA_VISION_MODEL.strip() or "qwen3-v1-32b",
+                "vision_model": self.NVIDIA_VISION_MODEL.strip() or "google/paligemma",
                 "speech_model": self.NVIDIA_SPEECH_MODEL.strip() or "magpie-tts-multilingual",
                 "models": self._parse_models(self.NVIDIA_MODELS, self.NVIDIA_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,

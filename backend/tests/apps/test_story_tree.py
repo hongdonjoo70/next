@@ -758,7 +758,7 @@ def test_story_tree_auto_3stage_dedup_and_provider_image_models(
     finally:
         core_conn.close()
 
-    # 2) Switch active provider to NVIDIA -> image model MUST switch to Qwen-Image
+    # 2) Switch active provider to NVIDIA -> image model MUST switch to FLUX.3 [klein] (NVIDIA GenAI)
     nv_set = client.put(
         "/api/ai-settings/me",
         json={
@@ -777,7 +777,7 @@ def test_story_tree_auto_3stage_dedup_and_provider_image_models(
     assert nv_regen.status_code == 200
     nv_exp = nv_regen.json()["result"]["auto_expansion"]
     assert nv_exp["image_provider"] == "nvidia"
-    assert nv_exp["image_model"] == "Qwen-Image"
+    assert nv_exp["image_model"] == "black-forest-labs/flux-3-image-klein"
 
     # 3) Switch active provider to Custom -> image model MUST also use Qwen-Image
     custom_set = client.put(

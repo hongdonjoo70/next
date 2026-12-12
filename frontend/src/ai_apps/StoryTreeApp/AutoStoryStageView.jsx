@@ -465,7 +465,8 @@ export default function AutoStoryStageView({
               <>
                 그림 생성 흐름: <strong>AI 모델 영문 번역 → 이미지 생성</strong> (
                 <strong>OPENAI → gpt-image-2.5-flare</strong> ·{' '}
-                <strong>NVIDIA / 사용자 설정 → Qwen-Image</strong>)
+                <strong>NVIDIA → FLUX.3 [klein]</strong> ·{' '}
+                <strong>사용자 설정 → Qwen-Image</strong>)
               </>
             )}
           </div>

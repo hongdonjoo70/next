@@ -278,7 +278,7 @@ export default function ArtDocentApp({ service }) {
 
         <p className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500">
           비전 모델 자동 연동: <strong>OpenAI → 기본 모델</strong> ·{' '}
-          <strong>NVIDIA → qwen3-v1-32b</strong> ·{' '}
+          <strong>NVIDIA → google/paligemma</strong> ·{' '}
           <strong>사용자 설정(Custom) → qwen3-vl-32b</strong> (상단 Model 설정에 따라 자동 전환)
         </p>
 

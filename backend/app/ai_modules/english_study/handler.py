@@ -27,7 +27,7 @@ from app.ai_modules.english_study.scenarios import (
     LOCATIONS_BY_ID,
 )
 from app.core.config import get_settings
-from app.core.openai_client import get_openai_client
+from app.core.openai_client import fit_image_size_to_display, get_openai_client
 
 _HANGUL_RE = re.compile(r"[가-힣]")
 
@@ -467,6 +467,49 @@ _LOCATION_KEYWORD_SCENES: dict[str, list[tuple[tuple[str, ...], str]]] = {
         (("계약", "협상", "월세", "보증금", "관리비", "수리", "퇴거", "반려동물", "lease", "contract", "rent", "deposit", "repair", "negotiate"), "/english-scenes/real_estate_contract.jpg"),
     ],
 }
+
+
+def _is_new_scene_situation(situation: Optional[dict[str, Any]]) -> bool:
+    """True for situations without a curated scene picture: AI-recommended or user-typed ones."""
+    sit = situation or {}
+    sit_id = str(sit.get("id") or "").strip()
+    return bool(
+        sit.get("is_ai_generated")
+        or sit.get("is_custom_situation")
+        or sit_id.startswith(("ai_", "user_"))
+    )
+
+
+# Art direction matching the curated scene pictures in /english-scenes (warm semi-realistic webtoon style)
+SCENE_ART_STYLE = (
+    "Semi-realistic hand-drawn digital illustration in a warm Korean webtoon style: clean confident line art, "
+    "soft painterly cel shading, warm natural golden lighting, gentle film-like color grading, "
+    "richly detailed realistic background. Friendly expressive characters with natural proportions, "
+    "medium shot with both characters clearly visible and smiling while talking face to face, "
+    "cinematic 16:9 landscape composition. No text, no captions, no speech bubbles, no watermark, no logos."
+)
+SCENE_DISPLAY_ASPECT: tuple[int, int] = (16, 9)
+
+
+def _build_scene_image_prompt(
+    location_en: str,
+    situation_en: str,
+    partner_role: str,
+    partner_gender: str,
+    learner_gender: str,
+    partner_tone: str = "default",
+) -> str:
+    if partner_tone == "date":
+        cast = (
+            f"A young East Asian {learner_gender} and their {partner_gender} date partner, a cheerful couple "
+            f"enjoying a cozy, affectionate moment together at {location_en}"
+        )
+    else:
+        cast = (
+            f"A friendly young East Asian (Korean) {learner_gender} traveler talking with a {partner_gender} "
+            f"{partner_role} who works at {location_en}"
+        )
+    return f"{cast}. Situation: {situation_en}. {SCENE_ART_STYLE}"
 
 
 def _resolve_preset_scene_url(location_id: str, situation: dict[str, Any]) -> str:
@@ -1394,6 +1437,9 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             "created_at": now_iso,
         }
         is_custom_location = location_id == "custom"
+        # New scenes (custom place, AI-recommended or user-typed situation) are drawn by the image model;
+        # the closest curated picture is kept as a fallback if generation fails.
+        requires_ai_scene_image = is_custom_location or _is_new_scene_situation(situation)
         preset_scene_url = _resolve_preset_scene_url(location_id, situation)
         learner_gender = _resolve_learner_gender(situation, preset_scene_url)
         return {
@@ -1416,7 +1462,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             },
             "difficulty": diff_meta["id"],
             "preset_scene_url": preset_scene_url,
-            "requires_ai_scene_image": is_custom_location,
+            "requires_ai_scene_image": requires_ai_scene_image,
             "special_condition_presets": SPECIAL_CONDITION_PRESETS.get(
                 location_id, SPECIAL_CONDITION_PRESETS["custom"]
             ),
@@ -1440,15 +1486,17 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             situation, _resolve_preset_scene_url(loc_id, situation)
         )
 
-        scene_prompt = (
-            f"Warm, inviting modern editorial travel illustration of a real-life scene at {loc_en} "
-            f"showing a {learner_gender} visitor/traveler having a friendly conversation with a {partner_gender} {partner_role} during this situation: {sit_en}. "
-            "Rich cinematic daylight, vivid storytelling details, clean composition, painterly storybook style, "
-            "no text overlays, no watermarks, no speech bubbles."
+        scene_prompt = _build_scene_image_prompt(
+            location_en=loc_en,
+            situation_en=sit_en,
+            partner_role=partner_role,
+            partner_gender=partner_gender,
+            learner_gender=learner_gender,
+            partner_tone=_resolve_partner_tone(situation),
         )
         img_res = await client.generate_image(
             prompt=scene_prompt,
-            size="1024x1024",
+            size=fit_image_size_to_display(client.image_provider, *SCENE_DISPLAY_ASPECT),
             metadata={
                 "title": f"{loc_ko} · {sit_ko or sit_en}"[:80],
                 "location_info": loc_en[:60],

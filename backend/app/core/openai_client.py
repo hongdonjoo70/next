@@ -1,6 +1,8 @@
+import asyncio
 import base64
 import hashlib
 import io
+import json
 import math
 import re
 import struct
@@ -206,6 +208,175 @@ def _wrap_pcm16_as_wav(pcm: bytes, sample_rate: int, channels: int = 1) -> bytes
     return buf.getvalue()
 
 
+# Temporary NVIDIA-side failures (e.g. 503 "content safety screening is temporarily unavailable")
+NVIDIA_TRANSIENT_STATUS_CODES: frozenset[int] = frozenset({429, 502, 503, 504})
+NVIDIA_TRANSIENT_RETRY_DELAYS: tuple[float, ...] = (1.0, 2.0)
+
+
+class NvidiaServiceError(RuntimeError):
+    """NVIDIA API returned an error; message is user-facing Korean text."""
+
+    def __init__(self, message: str, status_code: int = 0):
+        super().__init__(message)
+        self.status_code = status_code
+
+    @property
+    def is_transient(self) -> bool:
+        return self.status_code in NVIDIA_TRANSIENT_STATUS_CODES
+
+
+def _describe_nvidia_error(status_code: int, body_text: str, what: str) -> str:
+    """User-facing Korean explanation of an NVIDIA API error (keeps the raw reason for debugging)."""
+    raw = (body_text or "")[:160]
+    if status_code in (401, 403):
+        hint = "NVIDIA API Key가 올바르지 않거나 이 모델 사용 권한이 없습니다. backend/.env의 NVIDIA_API_KEY를 확인해 주세요."
+    elif status_code == 429:
+        hint = "NVIDIA 호출 한도를 초과했습니다. 잠시 후 다시 시도해 주세요."
+    elif status_code in (502, 503, 504):
+        if "content safety" in raw.lower():
+            hint = "NVIDIA의 콘텐츠 안전 심사 서비스가 일시적으로 중단되었습니다(NVIDIA 서버 측 장애). 잠시 후 다시 시도하거나 AI 모델 설정에서 다른 공급자를 선택해 주세요."
+        else:
+            hint = "NVIDIA 서버가 일시적으로 응답하지 않습니다. 잠시 후 다시 시도하거나 AI 모델 설정에서 다른 공급자를 선택해 주세요."
+    else:
+        hint = "NVIDIA 요청이 거절되었습니다."
+    return f"{what} 호출 실패 (HTTP {status_code}): {hint} [원본: {raw}]"
+
+
+# NVIDIA VLM accepts inline base64 images only below this size (larger ones need asset upload)
+NVIDIA_VLM_INLINE_B64_LIMIT = 180_000
+
+
+def _shrink_image_data_url(data_url: str, max_b64_len: int) -> str:
+    """Return a JPEG data URI whose base64 payload fits max_b64_len (downscaling if needed)."""
+    header, sep, b64 = (data_url or "").partition(",")
+    if not sep or not header.startswith("data:image/"):
+        raise RuntimeError("그림 해석에는 data:image/... 형식의 이미지가 필요합니다.")
+    if len(b64) <= max_b64_len:
+        return data_url
+    try:
+        from PIL import Image
+    except ImportError as exc:  # pragma: no cover - pillow is in requirements.txt
+        raise RuntimeError("큰 이미지를 줄이려면 Pillow 패키지가 필요합니다 (pip install pillow).") from exc
+
+    img = Image.open(io.BytesIO(base64.b64decode(b64)))
+    img = img.convert("RGB")
+    for max_side, quality in ((1024, 85), (896, 80), (768, 80), (640, 75), (512, 70), (448, 65), (384, 60)):
+        candidate = img.copy()
+        candidate.thumbnail((max_side, max_side))
+        buf = io.BytesIO()
+        candidate.save(buf, format="JPEG", quality=quality, optimize=True)
+        encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+        if len(encoded) <= max_b64_len:
+            return f"data:image/jpeg;base64,{encoded}"
+    raise RuntimeError("이미지를 NVIDIA 비전 모델 전송 크기 이하로 줄이지 못했습니다.")
+
+
+def _extract_nvidia_vlm_text(resp: Any) -> str:
+    """Read text from an NVIDIA VLM response (JSON chat completion or SSE stream)."""
+    content_type = str(resp.headers.get("content-type", "")).lower() if hasattr(resp, "headers") else ""
+    if "text/event-stream" in content_type:
+        parts: list[str] = []
+        for line in resp.text.splitlines():
+            line = line.strip()
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            choice = (chunk.get("choices") or [{}])[0]
+            piece = (choice.get("delta") or {}).get("content") or (choice.get("message") or {}).get("content")
+            if piece:
+                parts.append(piece)
+        return "".join(parts).strip()
+    body = resp.json()
+    choice = (body.get("choices") or [{}])[0] if isinstance(body, dict) else {}
+    message = choice.get("message") or {}
+    return str(message.get("content") or choice.get("text") or "").strip()
+
+
+# OpenAI image models only accept these fixed sizes
+_OPENAI_IMAGE_SIZES: tuple[tuple[int, int], ...] = ((1024, 1024), (1536, 1024), (1024, 1536))
+
+
+def fit_image_size_to_display(provider: str, display_width: float, display_height: float) -> str:
+    """Pick a generation size ("WxH") whose aspect ratio matches the on-screen display box.
+
+    - openai: closest of 1024x1024 / 1536x1024 / 1024x1536
+    - nvidia / custom: ~1 megapixel at the display aspect, each side a multiple of 64 (512~1536)
+    """
+    if not display_width or not display_height or display_width <= 0 or display_height <= 0:
+        return "1024x1024"
+    aspect = max(0.5, min(2.0, float(display_width) / float(display_height)))
+    if (provider or "").lower() == "openai":
+        w, h = min(_OPENAI_IMAGE_SIZES, key=lambda s: abs(math.log((s[0] / s[1]) / aspect)))
+        return f"{w}x{h}"
+    area = 1024 * 1024
+
+    def _round64(v: float) -> int:
+        return int(max(512, min(1536, round(v / 64) * 64)))
+
+    # Round the width first, then derive the height from the display aspect (keeps the ratio closest)
+    width = _round64(math.sqrt(area * aspect))
+    height = _round64(width / aspect)
+    return f"{width}x{height}"
+
+
+def _parse_image_size(size: str, default: int = 1024) -> tuple[int, int]:
+    """'1024x768' -> (1024, 768); falls back to a square default."""
+    m = re.match(r"^\s*(\d+)\s*[xX*]\s*(\d+)\s*$", size or "")
+    if not m:
+        return default, default
+    return int(m.group(1)), int(m.group(2))
+
+
+def _image_mime_from_bytes(raw: bytes) -> str:
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if raw[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/png"
+
+
+def _extract_nvidia_genai_image(body: Any) -> str:
+    """Turn an NVIDIA GenAI image response into a data URI (or URL).
+
+    Handles {"artifacts": [{"base64": ..., "finishReason": ...}]}, {"image": ...},
+    {"images": [...]} and OpenAI-like {"data": [{"b64_json"|"url": ...}]} shapes.
+    """
+    if not isinstance(body, dict):
+        raise RuntimeError("이미지 생성 응답 형식이 올바르지 않습니다.")
+    candidate: Any = None
+    artifacts = body.get("artifacts")
+    if isinstance(artifacts, list) and artifacts:
+        first = artifacts[0] if isinstance(artifacts[0], dict) else {}
+        reason = str(first.get("finishReason") or "").upper()
+        if reason in ("CONTENT_FILTERED", "ERROR"):
+            raise RuntimeError(f"이미지 생성이 거부되었습니다 (finishReason={reason}).")
+        candidate = first.get("base64") or first.get("image")
+    if candidate is None:
+        candidate = body.get("image")
+    if candidate is None and isinstance(body.get("images"), list) and body["images"]:
+        candidate = body["images"][0]
+    if candidate is None and isinstance(body.get("data"), list) and body["data"]:
+        first = body["data"][0] if isinstance(body["data"][0], dict) else {}
+        candidate = first.get("b64_json") or first.get("url")
+    if isinstance(candidate, dict):
+        candidate = candidate.get("base64") or candidate.get("b64_json") or candidate.get("url")
+    if not isinstance(candidate, str) or not candidate.strip():
+        raise RuntimeError("이미지 생성 응답에 유효한 이미지 데이터가 없습니다.")
+    candidate = candidate.strip()
+    if candidate.startswith(("data:", "http://", "https://")):
+        return candidate
+    raw = base64.b64decode(candidate[:64] + "=" * (-len(candidate[:64]) % 4))
+    return f"data:{_image_mime_from_bytes(raw)};base64,{candidate}"
+
+
 def _detect_audio_mime(raw_bytes: bytes, fallback_format: str = "mp3") -> str:
     if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WAVE":
         return "audio/wav"
@@ -361,7 +532,7 @@ class OpenAIClientWrapper:
         if explicit_img_model:
             self._image_model = explicit_img_model
         elif self._image_provider == "nvidia":
-            self._image_model = settings.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image"
+            self._image_model = settings.NVIDIA_IMAGE_MODEL.strip() or "black-forest-labs/flux-3-image-klein"
         elif self._image_provider == "custom":
             self._image_model = settings.CUSTOM_AI_IMAGE_MODEL.strip() or "Qwen-Image"
         else:
@@ -837,7 +1008,7 @@ class OpenAIClientWrapper:
         """Analyze and describe an image using the provider's configured Vision model.
 
         - openai -> OpenAI default model (e.g. gpt-4o-mini)
-        - nvidia -> qwen3-v1-32b
+        - nvidia -> google/paligemma via NVIDIA VLM endpoint ({NVIDIA_VLM_BASE_URL}/{model})
         - custom -> qwen3-vl-32b
         """
         target_model = (model or self._vision_model).strip()
@@ -854,6 +1025,16 @@ class OpenAIClientWrapper:
         if self._vision_client is None:
             raise RuntimeError(
                 f"선택한 공급자({self._vision_provider.upper()})의 API Key가 backend/.env에 설정되어 있지 않습니다."
+            )
+
+        if self._vision_provider == "nvidia":
+            return await self._vision_completion_nvidia_vlm(
+                prompt=prompt,
+                image_data_url=image_data_url,
+                system_prompt=system_prompt,
+                target_model=target_model,
+                temperature=target_temp,
+                max_tokens=max_tokens,
             )
 
         is_paligemma = "paligemma" in target_model.lower()
@@ -915,6 +1096,66 @@ class OpenAIClientWrapper:
             "is_mock": False,
         }
 
+    async def _vision_completion_nvidia_vlm(
+        self,
+        *,
+        prompt: str,
+        image_data_url: str,
+        system_prompt: Optional[str],
+        target_model: str,
+        temperature: float,
+        max_tokens: int,
+    ) -> dict[str, Any]:
+        """Image understanding via NVIDIA VLM (POST {NVIDIA_VLM_BASE_URL}/{model}).
+
+        Single user turn with text + inline image (image_url is a plain data-URI string).
+        Images above NVIDIA's inline limit are downscaled first.
+        """
+        settings = get_settings()
+        combined_prompt = f"{system_prompt}\n\n{prompt}".strip() if system_prompt else prompt
+        inline_image = _shrink_image_data_url(image_data_url, NVIDIA_VLM_INLINE_B64_LIMIT)
+        url = f"{settings.NVIDIA_VLM_BASE_URL.strip().rstrip('/')}/{target_model.strip('/')}"
+        payload: dict[str, Any] = {
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": combined_prompt},
+                        {"type": "image_url", "image_url": inline_image},
+                    ],
+                }
+            ],
+            "max_tokens": max(1, min(int(max_tokens), int(settings.NVIDIA_VISION_MAX_TOKENS or 512))),
+            "temperature": float(temperature),
+            "top_p": float(settings.NVIDIA_VISION_TOP_P),
+            "stream": False,
+        }
+        headers = {
+            "Authorization": f"Bearer {settings.NVIDIA_API_KEY.strip()}",
+            "Accept": "application/json",
+        }
+        async with httpx.AsyncClient(timeout=120) as http:
+            for attempt in range(len(NVIDIA_TRANSIENT_RETRY_DELAYS) + 1):
+                resp = await http.post(url, headers=headers, json=payload)
+                if resp.status_code not in NVIDIA_TRANSIENT_STATUS_CODES:
+                    break
+                if attempt < len(NVIDIA_TRANSIENT_RETRY_DELAYS):
+                    await asyncio.sleep(NVIDIA_TRANSIENT_RETRY_DELAYS[attempt])
+        if resp.status_code != 200:
+            raise NvidiaServiceError(
+                _describe_nvidia_error(resp.status_code, resp.text, f"NVIDIA 비전 모델({target_model})"),
+                status_code=resp.status_code,
+            )
+        text = _extract_nvidia_vlm_text(resp)
+        if not text:
+            raise RuntimeError(f"NVIDIA 비전 모델({target_model}) 응답에 설명 텍스트가 없습니다.")
+        return {
+            "text": text,
+            "provider": "nvidia",
+            "vision_model": target_model,
+            "is_mock": False,
+        }
+
     async def generate_image(
         self,
         prompt: str,
@@ -925,7 +1166,7 @@ class OpenAIClientWrapper:
         """Generate an illustration using the provider's configured image model.
 
         - openai -> gpt-image-2.5-flare (never text LLM)
-        - nvidia -> Qwen-Image
+        - nvidia -> black-forest-labs/flux-3-image-klein (NVIDIA GenAI endpoint, not OpenAI-compatible)
         - custom -> Qwen-Image
         """
         target_model = (model or self._image_model).strip()
@@ -964,6 +1205,9 @@ class OpenAIClientWrapper:
                 ),
             }
 
+        if img_prov == "nvidia":
+            return await self._generate_image_nvidia_genai(prompt, target_model, size, metadata)
+
         try:
             response = await self._image_client.images.generate(
                 model=target_model,
@@ -1000,6 +1244,61 @@ class OpenAIClientWrapper:
                 ),
                 "image_model": target_model,
                 "provider": img_prov,
+                "image_prompt": prompt,
+                "is_fallback": True,
+                "fallback_notice": (
+                    f"이미지 모델({target_model}) 호출 중 응답 오류로 스토리보드 삽화를 대신 표시했습니다: {str(exc)[:180]}"
+                ),
+            }
+
+    async def _generate_image_nvidia_genai(
+        self,
+        prompt: str,
+        target_model: str,
+        size: str,
+        metadata: Optional[dict[str, str]],
+    ) -> dict[str, Any]:
+        """Text-to-image via NVIDIA GenAI (POST {NVIDIA_GENAI_BASE_URL}/{model}, JSON body)."""
+        settings = get_settings()
+        width, height = _parse_image_size(size)
+        url = f"{settings.NVIDIA_GENAI_BASE_URL.strip().rstrip('/')}/{target_model.strip('/')}"
+        payload: dict[str, Any] = {
+            "prompt": prompt,
+            "width": width,
+            "height": height,
+            "steps": int(settings.NVIDIA_IMAGE_STEPS or 50),
+        }
+        try:
+            async with httpx.AsyncClient(timeout=180) as http:
+                resp = await http.post(
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {settings.NVIDIA_API_KEY.strip()}",
+                        "Accept": "application/json",
+                    },
+                    json=payload,
+                )
+            if resp.status_code != 200:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:160]}")
+            image_url = _extract_nvidia_genai_image(resp.json())
+            return {
+                "image_url": image_url,
+                "image_model": target_model,
+                "provider": "nvidia",
+                "image_prompt": prompt,
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+        except Exception as exc:
+            return {
+                "image_url": _build_storyboard_svg_data_uri(
+                    prompt=prompt,
+                    provider="nvidia",
+                    image_model=target_model,
+                    metadata=metadata,
+                ),
+                "image_model": target_model,
+                "provider": "nvidia",
                 "image_prompt": prompt,
                 "is_fallback": True,
                 "fallback_notice": (

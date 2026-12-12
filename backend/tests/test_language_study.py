@@ -120,3 +120,58 @@ def test_language_study_roleplay_uses_target_language_and_same_scene(client, iso
         ).json()["result"]
         assert rev["count"] == 1
         assert rev["items"][0]["user_sentence"] == "스테이크 주세요"
+
+
+@pytest.mark.parametrize("slug", ["app-11", "app-13", "app-14", "app-15"])
+def test_new_scene_situations_are_auto_drawn_in_curated_art_style(client, slug):
+    headers = _register_and_login(client, f"scene_{slug.replace('-', '')}")
+
+    preset = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "airport",
+            "situation": {"id": "airport_1", "title_ko": "체크인", "title_en": "Checking in", "partner_role": "Agent"},
+        },
+        headers=headers,
+    ).json()["result"]
+    assert preset["requires_ai_scene_image"] is False  # curated picture
+
+    generated = client.post(
+        f"/api/ai-apps/{slug}/run",
+        json={"action": "generate_situations", "location_id": "airport"},
+        headers=headers,
+    ).json()["result"]["situations"]
+    custom_sit = {
+        "id": "user_1700000000000",
+        "title_ko": "공항 라운지 이용 문의",
+        "title_en": "Asking about lounge access",
+        "partner_role": "Lounge Receptionist",
+        "is_custom_situation": True,
+    }
+    for sit in (generated[0], custom_sit):
+        started = client.post(
+            f"/api/ai-apps/{slug}/run",
+            json={"action": "start_conversation", "location_id": "airport", "situation": sit},
+            headers=headers,
+        ).json()["result"]
+        assert started["requires_ai_scene_image"] is True
+        assert started["preset_scene_url"].startswith("/english-scenes/")  # fallback picture
+
+        img = client.post(
+            f"/api/ai-apps/{slug}/run",
+            json={"action": "generate_scene_image", "location": started["location"], "situation": started["situation"]},
+            headers=headers,
+        ).json()["result"]
+        assert img["image_url"]
+        assert "Korean webtoon style" in img["image_prompt"]
+        assert "16:9" in img["image_prompt"]
+        assert sit["title_en"] in img["image_prompt"]
+
+
+def test_scene_image_size_is_landscape_like_curated_pictures():
+    from app.ai_modules.english_study.handler import SCENE_DISPLAY_ASPECT
+    from app.core.openai_client import fit_image_size_to_display
+
+    assert fit_image_size_to_display("openai", *SCENE_DISPLAY_ASPECT) == "1536x1024"
+    assert fit_image_size_to_display("nvidia", *SCENE_DISPLAY_ASPECT) == "1344x768"

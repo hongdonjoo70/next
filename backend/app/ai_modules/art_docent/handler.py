@@ -10,7 +10,7 @@ from app.ai_modules.art_docent.docent_engine import (
     STYLE_PROMPTS,
     explain_artwork_with_vision,
 )
-from app.core.openai_client import get_openai_client
+from app.core.openai_client import NvidiaServiceError, get_openai_client
 
 MAX_UPLOAD_DATA_URL_LEN = 8 * 1024 * 1024  # ~6MB binary image as base64
 
@@ -66,13 +66,22 @@ async def run_art_docent(payload: dict[str, Any], user_id: int) -> dict[str, Any
                     detail="이미지 용량이 너무 큽니다. 6MB 이하의 이미지를 업로드해 주세요.",
                 )
 
-        return await explain_artwork_with_vision(
-            image_data_url=image_data_url,
-            artwork=artwork,
-            custom_title=custom_title,
-            style=style,
-            question=question,
-        )
+        try:
+            return await explain_artwork_with_vision(
+                image_data_url=image_data_url,
+                artwork=artwork,
+                custom_title=custom_title,
+                style=style,
+                question=question,
+            )
+        except NvidiaServiceError as exc:
+            # Show the NVIDIA reason and what to do, instead of a generic isolated-error message
+            raise HTTPException(
+                status_code=(
+                    status.HTTP_503_SERVICE_UNAVAILABLE if exc.is_transient else status.HTTP_502_BAD_GATEWAY
+                ),
+                detail=str(exc),
+            ) from exc
 
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,

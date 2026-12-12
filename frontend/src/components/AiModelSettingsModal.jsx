@@ -48,7 +48,9 @@ function getRecommendedModelsForSlot(slotKind, providerId, providers) {
     const fallbacks =
       providerId === 'openai'
         ? ['gpt-image-2.5-flare', 'gpt-image-1', 'dall-e-3']
-        : ['Qwen-Image', 'gpt-image-2.5-flare'];
+        : providerId === 'nvidia'
+          ? ['black-forest-labs/flux-3-image-klein']
+          : ['Qwen-Image', 'gpt-image-2.5-flare'];
     fallbacks.forEach((m) => {
       if (!list.includes(m)) list.push(m);
     });
@@ -65,7 +67,8 @@ function getRecommendedModelsForSlot(slotKind, providerId, providers) {
         if (!list.includes(m)) list.push(m);
       });
     } else if (providerId === 'nvidia') {
-      ['qwen3-v1-32b', 'google/paligemma'].forEach((m) => {
+      // NVIDIA VLM endpoint: https://ai.api.nvidia.com/v1/vlm/{model}
+      ['google/paligemma'].forEach((m) => {
         if (!list.includes(m)) list.push(m);
       });
     } else {

@@ -28,9 +28,31 @@ from app.ai_modules.picture_diary.storage import (
     validate_and_prepare_storage_dir,
 )
 from app.core.config import get_settings
-from app.core.openai_client import _build_storyboard_svg_data_uri, get_openai_client
+from app.core.openai_client import (
+    _build_storyboard_svg_data_uri,
+    fit_image_size_to_display,
+    get_openai_client,
+)
 from app.db.user_cache_db import current_kst_now
 from app.services.weather import fetch_today_weather
+
+
+
+# On-screen illustration box of the diary editor on a desktop layout (width x max-height, px).
+# Used when the client does not report its actual display size.
+DIARY_DEFAULT_DISPLAY_SIZE: tuple[int, int] = (734, 380)
+
+
+def _diary_image_size(client, payload: dict[str, Any]) -> str:
+    """Generation size matching the illustration box the user actually sees."""
+    try:
+        width = float(payload.get("display_width") or 0)
+        height = float(payload.get("display_height") or 0)
+    except (TypeError, ValueError):
+        width = height = 0
+    if width <= 0 or height <= 0:
+        width, height = DIARY_DEFAULT_DISPLAY_SIZE
+    return fit_image_size_to_display(client.image_provider, width, height)
 
 
 async def _fetch_auto_date_and_weather(user_id: int) -> dict[str, Any]:
@@ -598,7 +620,7 @@ async def run_picture_diary(payload: dict[str, Any], user_id: int) -> dict[str, 
             )
             img_res = await client.generate_image(
                 prompt=image_prompt,
-                size="1024x1024",
+                size=_diary_image_size(client, payload),
                 metadata={
                     "title": title,
                     "location_info": weather,

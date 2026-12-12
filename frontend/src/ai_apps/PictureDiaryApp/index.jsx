@@ -58,6 +58,16 @@ function detectActiveParagraphIndex(text, caretPos) {
   return Math.max(0, Math.min(paras.length - 1, beforeParas.length - 1));
 }
 
+// 삽화 이미지는 상자 안쪽(좌우 p-3 = 24px) 전체 폭, 최대 높이 380px(max-h-[380px])로 표시됩니다.
+const ILLUSTRATION_MAX_HEIGHT_PX = 380;
+const ILLUSTRATION_INNER_PADDING_PX = 24;
+
+function measureIllustrationDisplaySize(boxEl) {
+  const width = Math.round((boxEl?.clientWidth || 0) - ILLUSTRATION_INNER_PADDING_PX);
+  if (width <= 0) return {};
+  return { display_width: width, display_height: ILLUSTRATION_MAX_HEIGHT_PX };
+}
+
 export default function PictureDiaryApp({ service }) {
   const slug = service.slug;
 
@@ -125,6 +135,8 @@ export default function PictureDiaryApp({ service }) {
 
   // Refs for debounced idle + 2-line / new-line live paragraph embedding trigger
   const lastEmbeddedTextRef = useRef('');
+  // 삽화 영역(화면에 실제로 보이는 크기)에 맞춰 그림을 생성하기 위해 크기를 잽니다.
+  const illustrationBoxRef = useRef(null);
   const lastLineCountRef = useRef(0);
   const activeParagraphIdxRef = useRef(0);
   const debounceTimerRef = useRef(null);
@@ -538,7 +550,9 @@ export default function PictureDiaryApp({ service }) {
 
     setSavingDiary(true);
     try {
+      const displaySize = measureIllustrationDisplaySize(illustrationBoxRef.current);
       const res = await callPictureDiary(slug, 'save_diary', {
+        ...displaySize,
         entry_id: entryId || undefined,
         entry_date: entryDate,
         weather,
@@ -1227,6 +1241,7 @@ export default function PictureDiaryApp({ service }) {
 
               {/* 그림일기 상단 삽화 영역 */}
               <div
+                ref={illustrationBoxRef}
                 data-testid="diary-illustration-box"
                 className="rounded-2xl border-2 border-amber-200/80 bg-gradient-to-br from-amber-50/70 via-white to-sky-50/60 overflow-hidden"
               >
