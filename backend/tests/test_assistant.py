@@ -49,11 +49,11 @@ def _make_unified_http_client(weather_counter: list[int], news_counter: list[int
             return False
 
         async def get(self, url, params=None):
-            if "rss" in url or "news.google.com" in url:
-                news_counter[0] += 1
-                return FakeResponse(text=SAMPLE_RSS_XML)
             if "ipwho.is" in url or "ip-api.com" in url:
                 raise RuntimeError("fallback to suwon")
+            if "rss" in url or "news.google.com" in url or "feed" in url or params is None:
+                news_counter[0] += 1
+                return FakeResponse(text=SAMPLE_RSS_XML)
             weather_counter[0] += 1
             return FakeResponse(
                 data={
@@ -292,3 +292,31 @@ def test_assistant_history_auto_resets_daily_on_new_date(client, monkeypatch):
     assert len(day2_hist["messages"]) == 3
     assert not any("어제 나누었던 대화" in m["content"] for m in day2_hist["messages"])
     assert any("오늘 새로 시작한 대화" in m["content"] for m in day2_hist["messages"])
+
+
+def test_assistant_history_resets_on_every_login(client, monkeypatch):
+    _register(client, "relogin_reset_user", "재로그인유저", "relogin_reset@example.com")
+    weather_calls = [0]
+    news_calls = [0]
+    monkeypatch.setattr(
+        httpx, "AsyncClient", _make_unified_http_client(weather_calls, news_calls)
+    )
+
+    headers1 = _login(client, "relogin_reset_user")
+    assert client.get("/api/assistant/greeting", headers=headers1).status_code == 200
+    assert (
+        client.post(
+            "/api/assistant/chat",
+            json={"message": "첫 로그인에서 나눈 대화입니다", "history": []},
+            headers=headers1,
+        ).status_code
+        == 200
+    )
+    h1 = client.get("/api/assistant/history", headers=headers1).json()
+    assert len(h1["messages"]) == 3
+
+    # Logging in again clears prior assistant chat history
+    headers2 = _login(client, "relogin_reset_user")
+    h2 = client.get("/api/assistant/history", headers=headers2).json()
+    assert h2["messages"] == []
+    assert h2["total_bytes"] == 0

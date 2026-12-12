@@ -5,6 +5,9 @@ from app.ai_modules.art_docent.handler import run_art_docent
 from app.ai_modules.brain_check.team_entry import run_team as run_brain_check
 from app.ai_modules.daily_pause.team_entry import run_team as run_daily_pause
 from app.ai_modules.english_study.handler import run_english_study
+from app.ai_modules.french_study.handler import run_french_study
+from app.ai_modules.japanese_study.handler import run_japanese_study
+from app.ai_modules.spanish_study.handler import run_spanish_study
 from app.ai_modules.smart_scheduler.handler import run_smart_scheduler
 from app.ai_modules.interview_coach.team_entry import run_team as run_interview_coach
 from app.ai_modules.picture_diary.handler import run_picture_diary
@@ -29,4 +32,7 @@ SERVICE_HANDLERS: dict[str, ServiceHandler] = {
     "app-10": run_reading_club,
     "app-11": run_english_study,
     "app-12": run_brain_check,
+    "app-13": run_french_study,
+    "app-14": run_japanese_study,
+    "app-15": run_spanish_study,
 }

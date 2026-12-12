@@ -9,7 +9,7 @@ from app.core.security import (
     verify_password,
 )
 from app.db.database import get_db
-from app.db.user_cache_db import record_user_login_event
+from app.db.user_cache_db import clear_assistant_chat_history, record_user_login_event
 from app.models.user import User
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 from app.services.email_policy import validate_email_for_registration
@@ -71,6 +71,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
         previous_login_at=previous_login_at,
         current_login_at=now_utc,
     )
+    clear_assistant_chat_history(user.id)
 
     token = create_access_token(
         data={"sub": str(user.id), "username": user.username, "role": user.role}

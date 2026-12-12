@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import apiClient from '../api/client';
+import { clearAssistantChatSessions } from '../utils/assistantChatStorage';
 import {
   clearStoredToken,
   getStoredToken,
@@ -75,6 +76,7 @@ export function AuthProvider({ children }) {
   const login = async (username, password) => {
     const res = await apiClient.post('/api/auth/login', { username, password });
     const { access_token, user: loggedInUser } = res.data;
+    clearAssistantChatSessions();
     setStoredToken(access_token);
     setToken(access_token);
     setUser(loggedInUser);

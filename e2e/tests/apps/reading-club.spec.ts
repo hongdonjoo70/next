@@ -101,9 +101,9 @@ test.describe('Standalone Reading Club App Spec (app-10)', () => {
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
 
-    // Dashboard shows 독서 토론 in 일상생활 & 기타 categories
-    await expect(page.getByTestId('service-category-section-일상생활')).toContainText('독서 토론');
-    await expect(page.getByTestId('service-category-section-기타')).toContainText('독서 토론');
+    // Dashboard shows 독서 토론 in 역량강화 (and hides 기타 when no uncategorized services exist)
+    await expect(page.getByTestId('service-category-section-역량강화')).toContainText('독서 토론');
+    await expect(page.getByTestId('service-category-section-기타')).toHaveCount(0);
     await page.getByTestId('service-icon-app-10').click();
     await expect(page).toHaveURL(/\/apps\/app-10/);
     await expect(page.getByTestId('reading-club-title')).toHaveText('독서 토론');

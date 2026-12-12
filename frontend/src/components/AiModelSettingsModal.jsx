@@ -23,6 +23,7 @@ const SLOT_KIND_BADGES = {
   image: { label: '이미지 생성', className: 'bg-violet-50 text-violet-700 border-violet-200' },
   vision: { label: '비전(Vision)', className: 'bg-cyan-50 text-cyan-700 border-cyan-200' },
   embedding: { label: '임베딩(Embedding)', className: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  speech: { label: '음성 읽기(Speech)', className: 'bg-sky-50 text-sky-700 border-sky-200' },
 };
 
 function getRecommendedModelsForSlot(slotKind, providerId, providers) {
@@ -72,6 +73,18 @@ function getRecommendedModelsForSlot(slotKind, providerId, providers) {
         if (!list.includes(m)) list.push(m);
       });
     }
+    return list;
+  }
+  if (slotKind === 'speech') {
+    const list = [];
+    if (meta?.speech_model) list.push(meta.speech_model);
+    const fallbacks =
+      providerId === 'openai'
+        ? ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd']
+        : ['cosyvoice3-0.5b'];
+    fallbacks.forEach((m) => {
+      if (!list.includes(m)) list.push(m);
+    });
     return list;
   }
   const baseModels = Array.isArray(meta?.models) ? [...meta.models] : [];
@@ -609,6 +622,32 @@ export default function AiModelSettingsModal({ isOpen, onClose, onSettingsLoaded
                                   />
                                 </div>
                               </div>
+
+                              {effectiveProv === 'custom' && (
+                                <div>
+                                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                    사용자 설정 Endpoint URL (비우면 공통 Custom URL 사용)
+                                  </label>
+                                  <input
+                                    type="url"
+                                    value={draft.custom_base_url}
+                                    onChange={(e) =>
+                                      updateSlotField(
+                                        svc.service_key,
+                                        slot.slot_key,
+                                        'custom_base_url',
+                                        e.target.value
+                                      )
+                                    }
+                                    placeholder={
+                                      providers.find((p) => p.id === 'custom')?.default_base_url ||
+                                      'https://open.hasa.re.kr/v1'
+                                    }
+                                    data-testid={`slot-base-url-${svc.service_key}-${slot.slot_key}`}
+                                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:border-indigo-500 focus:outline-none"
+                                  />
+                                </div>
+                              )}
 
                               {recommendations.length > 0 && (
                                 <div className="flex flex-wrap gap-1">

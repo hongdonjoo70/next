@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Send,
-  Sparkles,
   User as UserIcon,
 } from 'lucide-react';
 import apiClient from '../api/client';
@@ -24,25 +23,6 @@ const DEFAULT_META = {
   provider: 'openai',
   model: '',
 };
-
-function getVisitBadge(loginStatus, daysSince) {
-  if (loginStatus === 'first_login') {
-    return {
-      label: '첫 방문 환영',
-      className: 'bg-emerald-50 border-emerald-200 text-emerald-700',
-    };
-  }
-  if (loginStatus === 'long_absence' && daysSince != null) {
-    return {
-      label: `${daysSince}일 만의 재방문`,
-      className: 'bg-amber-50 border-amber-200 text-amber-800',
-    };
-  }
-  return {
-    label: '오늘의 비서 브리핑',
-    className: 'bg-indigo-50 border-indigo-200 text-indigo-700',
-  };
-}
 
 export default function AssistantChatbot() {
   const { user, token } = useAuth();
@@ -113,23 +93,14 @@ export default function AssistantChatbot() {
       return;
     }
 
-    // 2) 신규 로그인 직후: 저장된 이전 대화 불러오기 + 로그인 브리핑 인사 추가 및 저장
+    // 2) 신규 로그인 직후: 이전 대화는 초기화하고 새 로그인 브리핑 인사만 표시·저장
     setLoading(true);
     setErrorMsg('');
 
-    let previousMessages = [];
     let backendLimits = {};
     try {
       const histRes = await apiClient.get('/api/assistant/history');
       const histData = histRes.data || {};
-      if (Array.isArray(histData.messages)) {
-        previousMessages = histData.messages.map((m) => ({
-          id: `hist-${m.id}`,
-          role: m.role,
-          content: m.content,
-          isGreeting: false,
-        }));
-      }
       if (histData.max_messages || histData.max_bytes) {
         backendLimits = {
           maxMessages: histData.max_messages,
@@ -137,7 +108,7 @@ export default function AssistantChatbot() {
         };
       }
     } catch {
-      previousMessages = [];
+      backendLimits = {};
     }
 
     try {
@@ -157,11 +128,7 @@ export default function AssistantChatbot() {
         content: data.greeting,
         isGreeting: true,
       };
-      persistMessages(
-        [...previousMessages, greetingMsg],
-        nextMeta,
-        backendLimits
-      );
+      persistMessages([greetingMsg], nextMeta, backendLimits);
     } catch {
       const fallbackMsg = {
         id: `greeting-fallback-${Date.now()}`,
@@ -170,11 +137,7 @@ export default function AssistantChatbot() {
           '안녕하세요! 오늘의 날씨와 주요 뉴스를 확인해 보세요.\n무엇을 도와 드릴까요?',
         isGreeting: true,
       };
-      persistMessages(
-        [...previousMessages, fallbackMsg],
-        DEFAULT_META,
-        backendLimits
-      );
+      persistMessages([fallbackMsg], DEFAULT_META, backendLimits);
     } finally {
       setLoading(false);
     }
@@ -258,11 +221,6 @@ export default function AssistantChatbot() {
     sendMessage(input);
   };
 
-  const visitBadge = getVisitBadge(
-    meta.login_status,
-    meta.days_since_last_login
-  );
-
   return (
     <section
       data-testid="assistant-chatbot"
@@ -276,47 +234,12 @@ export default function AssistantChatbot() {
             <Bot className="w-6 h-6" aria-hidden="true" />
           </span>
           <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2
-                id="assistant-chatbot-heading"
-                className="text-[24px] sm:text-[28px] font-bold text-slate-900 leading-tight"
-              >
-                비서 챗봇
-              </h2>
-              {!loading && (
-                <span
-                  data-testid="assistant-login-status-badge"
-                  data-login-status={meta.login_status}
-                  className={`rounded-full border px-3.5 py-1 text-[18px] font-semibold ${visitBadge.className}`}
-                >
-                  {visitBadge.label}
-                </span>
-              )}
-              {!loading && (
-                <span
-                  data-testid="assistant-storage-indicator"
-                  className="rounded-full bg-slate-100 border border-slate-200 px-3.5 py-1 text-[17px] font-medium text-slate-600"
-                  title="저장 용량 초과 시 오래된 대화부터 자동 제거됩니다."
-                >
-                  대화 보관 {messages.length}/{storageStats.maxMessages}
-                </span>
-              )}
-              {meta.model && (
-                <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-slate-200 px-3.5 py-1 text-[17px] font-mono text-slate-600">
-                  <Sparkles
-                    className="w-4 h-4 text-indigo-500"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {meta.provider.toUpperCase()} · {meta.model}
-                  </span>
-                </span>
-              )}
-            </div>
-            <p className="text-[18px] text-slate-500 mt-1">
-              오늘의 날씨·뉴스 브리핑과 포털 이용을 도와드리며, 매일 접속 시 이전 날짜의 대화는
-              자동으로 초기화됩니다.
-            </p>
+            <h2
+              id="assistant-chatbot-heading"
+              className="text-[24px] sm:text-[28px] font-bold text-slate-900 leading-tight"
+            >
+              비서 챗봇
+            </h2>
           </div>
         </div>
 

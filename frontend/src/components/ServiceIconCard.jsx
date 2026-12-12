@@ -67,6 +67,9 @@ export const SERVICE_IMAGE_MAP = {
   'app-10': '/service-icons/app-10.svg',
   'app-11': '/service-icons/app-11.svg',
   'app-12': '/service-icons/app-12.svg',
+  'app-13': '/service-icons/app-13.svg',
+  'app-14': '/service-icons/app-14.svg',
+  'app-15': '/service-icons/app-15.svg',
 };
 
 export function getServiceImageUrl(slug) {
@@ -84,9 +87,9 @@ export default function ServiceIconCard({ service, onClick, testId, category }) 
       data-service-slug={service.slug}
       data-category={category || undefined}
       aria-label={service.name}
-      className="group flex flex-col items-center justify-center text-center gap-2.5 w-full max-w-[196px] sm:max-w-[216px] mx-auto px-4 py-3.5 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-all"
+      className="group flex flex-col items-center justify-center text-center gap-2 w-[116px] sm:w-[128px] px-2 py-2.5 rounded-2xl bg-white border border-slate-200 shadow-sm hover:border-indigo-300 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 transition-all"
     >
-      <div className="w-[120px] h-[120px] sm:w-36 sm:h-36 rounded-2xl overflow-hidden bg-slate-900 ring-1 ring-slate-200/80 shadow-xs shrink-0">
+      <div className="w-[80px] h-[80px] sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-slate-900 ring-1 ring-slate-200/80 shadow-xs shrink-0">
         <img
           src={imageUrl}
           alt={service.name}
@@ -96,7 +99,7 @@ export default function ServiceIconCard({ service, onClick, testId, category }) 
       </div>
       <div
         data-testid={`service-card-title-${service.slug}`}
-        className="font-semibold text-slate-900 text-sm leading-snug line-clamp-2"
+        className="font-semibold text-slate-900 text-xs sm:text-sm leading-snug line-clamp-2"
       >
         {service.name}
       </div>

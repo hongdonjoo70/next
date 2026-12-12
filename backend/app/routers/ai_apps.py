@@ -45,7 +45,7 @@ async def run_ai_app(
         effective_payload = dict(payload or {})
         if not str(effective_payload.get("reader_name") or "").strip():
             effective_payload["reader_name"] = current_user.name or current_user.username
-    elif slug == "app-11":
+    elif slug in ("app-11", "app-13", "app-14", "app-15"):
         effective_payload = dict(payload or {})
         if not str(effective_payload.get("learner_name") or "").strip():
             effective_payload["learner_name"] = current_user.name or current_user.username

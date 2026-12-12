@@ -88,30 +88,38 @@ test.describe('Login Today Weather Banner (IP-based + Suwon fallback)', () => {
 
     const banner = page.getByTestId('today-weather-banner');
     await expect(banner).toBeVisible();
-    await expect(page.getByTestId('weather-login-welcome')).toContainText('수원유저님 환영합니다');
+    await expect(page.getByTestId('weather-login-welcome')).toHaveCount(0);
     await expect(page.getByTestId('weather-city-label')).toContainText('서울특별시');
-    await expect(page.getByTestId('weather-location-source')).toContainText('IP 기반 자동 감지');
+    await expect(page.getByTestId('weather-location-source')).toHaveCount(0);
     await expect(page.getByTestId('weather-temperature')).toHaveText('8.2°C');
     await expect(page.getByTestId('weather-condition')).toHaveText('맑음');
     expect(requestedQueries[0]?.city).toBeNull();
 
-    // 2) Refresh keeps auto-IP mode (no `city` param, refresh=true)
-    await page.getByTestId('weather-refresh-btn').click();
+    // Only the change-location button remains directly in the weather banner
+    await expect(page.getByTestId('weather-change-location-btn')).toBeVisible();
+    await expect(page.getByTestId('weather-auto-ip-btn')).toHaveCount(0);
+    await expect(page.getByTestId('weather-refresh-btn')).toHaveCount(0);
+    await expect(page.getByTestId('weather-city-input')).toHaveCount(0);
+
+    // 2) Open "위치 변경" dialog and switch city to 부산
+    await page.getByTestId('weather-change-location-btn').click();
+    await expect(page.getByTestId('weather-location-dialog')).toBeVisible();
+    await page.getByTestId('weather-city-input').fill('부산');
+    await page.getByTestId('weather-search-btn').click();
+    await expect(page.getByTestId('weather-location-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('weather-city-label')).toContainText('부산광역시');
+    await expect(page.getByTestId('weather-location-source')).toHaveCount(0);
+    await expect(page.getByTestId('weather-advice')).toContainText('우산');
+
+    // 3) Reopen "위치 변경" dialog and click "현재 위치로 복원" -> returns to IP auto-detection
+    await page.getByTestId('weather-change-location-btn').click();
+    await expect(page.getByTestId('weather-location-dialog')).toBeVisible();
+    await page.getByTestId('weather-auto-ip-btn').click();
+    await expect(page.getByTestId('weather-location-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('weather-city-label')).toContainText('서울특별시');
     await expect(page.getByTestId('weather-temperature')).toHaveText('8.9°C');
     await expect(page.getByTestId('weather-condition')).toHaveText('구름 조금');
     expect(requestedQueries.some((q) => q.city === null && q.refresh === 'true')).toBe(true);
-
-    // 3) Manual city switch to 부산 -> updates badge to 직접 선택
-    await page.getByTestId('weather-city-input').fill('부산');
-    await page.getByTestId('weather-search-btn').click();
-    await expect(page.getByTestId('weather-city-label')).toContainText('부산광역시');
-    await expect(page.getByTestId('weather-location-source')).toContainText('직접 선택');
-    await expect(page.getByTestId('weather-advice')).toContainText('우산');
-
-    // 4) Click "내 IP 위치" -> returns to IP auto-detection
-    await page.getByTestId('weather-auto-ip-btn').click();
-    await expect(page.getByTestId('weather-city-label')).toContainText('서울특별시');
-    await expect(page.getByTestId('weather-location-source')).toContainText('IP 기반 자동 감지');
   });
 
   test('displays automatic Suwon fallback badge when IP geolocation cannot determine region', async ({
@@ -157,7 +165,7 @@ test.describe('Login Today Weather Banner (IP-based + Suwon fallback)', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     await expect(page.getByTestId('weather-city-label')).toContainText('경기도 수원시');
-    await expect(page.getByTestId('weather-location-source')).toContainText('기본 지역 (수원)');
+    await expect(page.getByTestId('weather-location-source')).toHaveCount(0);
     await expect(page.getByTestId('weather-cache-badge')).toContainText('로컬 DB 캐시 (09시 기준)');
     await expect(page.getByTestId('weather-temperature')).toHaveText('7.5°C');
   });

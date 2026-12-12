@@ -49,6 +49,7 @@ const user = {
 const WEAK_ANSWER = '잘 모르겠지만 경험상 그때그때 상황에 맞게 처리하면 된다고 생각합니다.';
 
 async function openApp(page: Page) {
+  await expect(page.getByTestId('service-category-section-역량강화')).toContainText('기술 면접 모의 코치');
   await page.getByTestId(`service-icon-${SLUG}`).first().click();
   await expect(page).toHaveURL(new RegExp(`/apps/${SLUG}`));
   await expect(page.getByTestId(`app-workspace-${SLUG}`)).toBeVisible();

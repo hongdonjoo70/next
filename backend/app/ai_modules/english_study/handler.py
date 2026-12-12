@@ -2,6 +2,7 @@ import json
 import random
 import re
 import uuid
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -13,6 +14,14 @@ from app.ai_modules.english_study.db import (
     get_recent_review_notes,
     save_review_note,
 )
+from app.ai_modules.english_study.languages import (
+    build_mock_opening_localized,
+    build_mock_turn_reply_localized,
+    evaluate_mock_localized,
+    get_language_profile,
+    localize_locations,
+    localize_situation_text,
+)
 from app.ai_modules.english_study.scenarios import (
     ENGLISH_STUDY_LOCATIONS,
     LOCATIONS_BY_ID,
@@ -21,6 +30,31 @@ from app.core.config import get_settings
 from app.core.openai_client import get_openai_client
 
 _HANGUL_RE = re.compile(r"[가-힣]")
+
+# Active study language for the current request ("en" | "fr" | "ja" | "es").
+_CURRENT_LANG: ContextVar[str] = ContextVar("language_study_lang", default="en")
+
+
+def _current_profile() -> dict[str, Any]:
+    return get_language_profile(_CURRENT_LANG.get())
+
+
+def _localize_prompt(prompt: str) -> str:
+    """Adapt an English-study system prompt to the active target language (no-op for English)."""
+    profile = _current_profile()
+    if profile["code"] == "en":
+        return prompt
+    lang_en = profile["name_en"]
+    adapted = prompt.replace("ENGLISH", lang_en.upper()).replace("English", lang_en)
+    extra = ""
+    if profile["code"] == "ja":
+        extra = " Use natural, polite Japanese (です/ます style unless the persona is a close friend or date partner)."
+    return (
+        f"{adapted}\n\nTARGET LANGUAGE RULE: The learner is practicing {lang_en}, NOT English. "
+        f"Every in-character line, example sentence, alternative expression and recommended expression MUST be written in {lang_en}. "
+        f'The JSON key "en" in expression objects holds the {lang_en} sentence. '
+        f"Fields whose names end in _ko and all \"ko\" values must stay in Korean.{extra}"
+    )
 
 DIFFICULTY_LEVELS: list[dict[str, str]] = [
     {
@@ -540,6 +574,8 @@ def _model_info_dict(client) -> dict[str, str]:
         "model": client.default_model,
         "image_provider": client.image_provider,
         "image_model": client.image_model,
+        "speech_provider": client.speech_provider,
+        "speech_model": client.speech_model,
     }
 
 
@@ -599,6 +635,7 @@ def _extract_json_array(raw: str) -> Optional[list[Any]]:
 
 async def _translate_en_to_ko(client, english_text: str) -> str:
     settings = get_settings()
+    lang_en = _current_profile()["name_en"]
     if settings.OPENAI_MOCK_MODE:
         return f"[한국어 번역] {english_text}"
     try:
@@ -607,7 +644,7 @@ async def _translate_en_to_ko(client, english_text: str) -> str:
                 {
                     "role": "system",
                     "content": (
-                        "Translate the following English conversation text into natural, friendly Korean. "
+                        f"Translate the following {lang_en} conversation text into natural, friendly Korean. "
                         "Preserve any personal names naturally and output ONLY the Korean translation."
                     ),
                 },
@@ -660,11 +697,12 @@ def _build_mock_generated_situations(
     for item in candidates:
         if item["title_ko"].lower() in existing_titles:
             continue
+        profile = _current_profile()
         results.append(
             {
                 "id": f"ai_{uuid.uuid4().hex[:8]}",
                 "is_ai_generated": True,
-                **item,
+                **{k: localize_situation_text(v, profile) for k, v in item.items()},
             }
         )
         if len(results) >= 3:
@@ -678,6 +716,9 @@ def _evaluate_english_mock(
     situation_en: str,
 ) -> dict[str, Any]:
     raw = (user_message or "").strip()
+    profile = _current_profile()
+    if profile["code"] != "en":
+        return evaluate_mock_localized(profile, raw, location_name_en, _contains_korean(raw))
     if _contains_korean(raw):
         return {
             "is_natural": False,
@@ -801,6 +842,81 @@ def _evaluate_english_mock(
 
 
 _SPECIAL_PEER_ROLE_KEYWORDS = ("date partner", "fellow ", "friend", "seatmate")
+_MALE_GENDER_KEYWORDS = (
+    "immigration",
+    "customs officer",
+    "입국심사",
+    "입국 심사",
+    "남자",
+    "남성",
+    "남자친구",
+    "boyfriend",
+    "policeman",
+    "father",
+    "dad",
+    "grandfather",
+    "husband",
+)
+
+
+def _resolve_partner_gender(
+    situation: Optional[dict[str, Any]],
+    location_id: str = "",
+) -> str:
+    sit = situation or {}
+    explicit = str(sit.get("partner_gender") or "").strip().lower()
+    if explicit in ("male", "female"):
+        return explicit
+    sit_id = str(sit.get("id") or "").strip().lower()
+    if sit_id == "airport_2":
+        return "male"
+    combined = " ".join(
+        str(sit.get(k) or "")
+        for k in ("title_ko", "title_en", "partner_role", "description_ko")
+    ).lower()
+    if any(kw in combined for kw in _MALE_GENDER_KEYWORDS):
+        return "male"
+    return "female"
+
+
+_FEMALE_LEARNER_SCENE_URLS: set[str] = {
+    "/english-scenes/airport_delay.jpg",
+    "/english-scenes/airport_dutyfree.jpg",
+}
+
+
+def _resolve_learner_gender(
+    situation: Optional[dict[str, Any]],
+    preset_scene_url: str = "",
+) -> str:
+    """Resolve the learner's ('대화당사자') voice gender matching the scene illustration."""
+    sit = situation or {}
+    explicit = str(sit.get("learner_gender") or "").strip().lower()
+    if explicit in ("male", "female"):
+        return explicit
+    if preset_scene_url in _FEMALE_LEARNER_SCENE_URLS:
+        return "female"
+    sit_id = str(sit.get("id") or "").strip().lower()
+    if sit_id in ("airport_3", "airport_5"):
+        return "female"
+    return "male"
+
+
+def _resolve_partner_tone(situation: Optional[dict[str, Any]]) -> str:
+    sit = situation or {}
+    explicit = str(sit.get("partner_tone") or sit.get("tone") or "").strip().lower()
+    if explicit in ("date", "intimate", "warm"):
+        return "date"
+    sit_id = str(sit.get("id") or "").strip().lower()
+    if sit_id.endswith("_6"):
+        return "date"
+    combined = " ".join(
+        str(sit.get(k) or "")
+        for k in ("title_ko", "title_en", "partner_role", "description_ko")
+    ).lower()
+    if any(kw in combined for kw in _DATE_KEYWORDS):
+        return "date"
+    return "default"
 
 
 def _resolve_partner_role(
@@ -821,17 +937,25 @@ def _build_role_boundary_instruction(
     partner_role: str,
     location_name_en: str,
     location_name_ko: str,
+    partner_gender: str = "female",
+    partner_tone: str = "default",
 ) -> str:
+    gender_label = "male" if partner_gender == "male" else "female"
+    tone_cue = (
+        " Tone: warm, affectionate, relaxed, and friendly like a close date partner."
+        if partner_tone == "date"
+        else ""
+    )
     lower_role = (partner_role or "").lower()
     if any(kw in lower_role for kw in _SPECIAL_PEER_ROLE_KEYWORDS):
         return (
-            f"Roleplay as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
-            "interacting naturally with the learner."
+            f"Character persona: {gender_label} '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+            f"interacting naturally with the learner.{tone_cue}"
         )
     return (
         f"DEFAULT ROLE RULE: The learner is a visitor/customer arriving at '{location_name_en}' ({location_name_ko}). "
-        f"You MUST roleplay as '{partner_role}' — the person who originally works at or belongs to '{location_name_en}' — "
-        "welcoming, informing, or assisting the visitor. Never switch roles to act like a visitor yourself."
+        f"You MUST roleplay as a {gender_label} '{partner_role}' — the person who originally works at or belongs to '{location_name_en}' — "
+        f"welcoming, informing, or assisting the visitor. Never switch roles to act like a visitor yourself.{tone_cue}"
     )
 
 
@@ -841,6 +965,9 @@ def _build_mock_opening(
     partner_role: str,
     learner_name: str = "",
 ) -> dict[str, Any]:
+    profile = _current_profile()
+    if profile["code"] != "en":
+        return build_mock_opening_localized(profile, location_name_en, partner_role, learner_name)
     greeting_name = f" {learner_name}" if learner_name else ""
     reply = (
         f"Hello{greeting_name}, welcome! I'm your {partner_role} here at the {location_name_en}. "
@@ -884,6 +1011,9 @@ def _build_mock_turn_reply(
     turn_number: int,
     special_condition: str = "",
 ) -> dict[str, Any]:
+    profile = _current_profile()
+    if profile["code"] != "en":
+        return build_mock_turn_reply_localized(profile, turn_number, special_condition)
     if special_condition:
         reply = (
             f"I'm really sorry, but I just checked for you — there's an unexpected issue ({special_condition}). "
@@ -1001,7 +1131,22 @@ def _build_mock_turn_reply(
 
 async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, Any]:
     """Stateless entrypoint for Service 11 (app-11): Real-Life English Conversation Study App."""
-    _ = user_id
+    return await run_language_study(payload, user_id, lang="en")
+
+
+async def run_language_study(payload: dict[str, Any], user_id: int, lang: str = "en") -> dict[str, Any]:
+    """Shared entrypoint for the English/French/Japanese/Spanish conversation study apps."""
+    token = _CURRENT_LANG.set(get_language_profile(lang)["code"])
+    try:
+        return await _run_language_study_impl(payload, user_id)
+    finally:
+        _CURRENT_LANG.reset(token)
+
+
+async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dict[str, Any]:
+    profile = _current_profile()
+    lang = profile["code"]
+    lang_ko = profile["name_ko"]
     action = str(payload.get("action") or "init").strip().lower()
     learner_name = str(payload.get("learner_name") or "").strip()[:80]
     client = get_openai_client()
@@ -1010,17 +1155,18 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
     if action == "init":
         return {
             "action": "init",
-            "locations": ENGLISH_STUDY_LOCATIONS,
+            "locations": localize_locations(ENGLISH_STUDY_LOCATIONS, profile),
             "difficulties": DIFFICULTY_LEVELS,
+            "language": {"code": lang, "name_ko": lang_ko, "name_en": profile["name_en"]},
             "learner_name": learner_name,
-            "review_count_7d": count_recent_review_notes(user_id, days=7),
+            "review_count_7d": count_recent_review_notes(user_id, days=7, lang=lang),
             **_model_info_dict(client),
         }
 
     if action == "get_review_items":
         days = int(payload.get("days") or 7)
         days = max(1, min(30, days))
-        items = get_recent_review_notes(user_id, days=days)
+        items = get_recent_review_notes(user_id, days=days, lang=lang)
         random.shuffle(items)
         return {
             "action": "get_review_items",
@@ -1032,11 +1178,11 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
 
     if action == "delete_review_item":
         note_id = int(payload.get("note_id") or 0)
-        deleted = delete_review_note(user_id, note_id) if note_id > 0 else False
+        deleted = delete_review_note(user_id, note_id, lang=lang) if note_id > 0 else False
         return {
             "action": "delete_review_item",
             "deleted": deleted,
-            "review_count_7d": count_recent_review_notes(user_id, days=7),
+            "review_count_7d": count_recent_review_notes(user_id, days=7, lang=lang),
             **_model_info_dict(client),
         }
 
@@ -1077,7 +1223,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 messages=[
                     {
                         "role": "system",
-                        "content": (
+                        "content": _localize_prompt(
                             "You are an English conversation curriculum designer. "
                             "Generate 4 fresh, realistic, everyday English speaking situations for the given location. "
                             "Do NOT duplicate any existing situations. "
@@ -1087,6 +1233,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                             "Return ONLY a valid JSON array of objects, each with keys: "
                             '"title_ko" (very short Korean title, 8-15 Korean characters max so it fits on one line), "title_en" (concise English title), '
                             '"partner_role" (English role of the AI conversation partner, e.g. Barista, Hotel Clerk), '
+                            '"partner_gender" ("male" when a male role such as an immigration officer is expected, otherwise "female"), '
                             '"description_ko" (1 concise Korean sentence describing the scenario).'
                         ),
                     },
@@ -1112,16 +1259,17 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                     role = str(item.get("partner_role") or loc_meta["default_partner_role"]).strip()[:100]
                     desc_ko = str(item.get("description_ko") or "").strip()[:220]
                     if t_ko and t_ko.lower() not in existing_titles:
-                        generated.append(
-                            {
-                                "id": f"ai_{uuid.uuid4().hex[:8]}",
-                                "title_ko": t_ko,
-                                "title_en": t_en or t_ko,
-                                "partner_role": role,
-                                "description_ko": desc_ko or f"{location_name_ko}에서의 실전 영어 회화 상황입니다.",
-                                "is_ai_generated": True,
-                            }
-                        )
+                        gen_item = {
+                            "id": f"ai_{uuid.uuid4().hex[:8]}",
+                            "title_ko": t_ko,
+                            "title_en": t_en or t_ko,
+                            "partner_role": role,
+                            "partner_gender": str(item.get("partner_gender") or "").strip().lower(),
+                            "description_ko": desc_ko or f"{location_name_ko}에서의 실전 {lang_ko} 회화 상황입니다.",
+                            "is_ai_generated": True,
+                        }
+                        gen_item["partner_gender"] = _resolve_partner_gender(gen_item, location_id)
+                        generated.append(gen_item)
             if not generated:
                 generated = _build_mock_generated_situations(
                     location_name_ko, location_name_en, existing_titles, user_hint
@@ -1159,6 +1307,8 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
         partner_role = _resolve_partner_role(
             location_id, location_name_en, situation.get("partner_role")
         )
+        partner_gender = _resolve_partner_gender(situation, location_id)
+        partner_tone = _resolve_partner_tone(situation)
         description_ko = str(situation.get("description_ko") or "").strip()
         if not situation_ko and not situation_en:
             raise HTTPException(
@@ -1179,10 +1329,10 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                     messages=[
                         {
                             "role": "system",
-                            "content": (
-                                f"You are roleplaying as a '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+                            "content": _localize_prompt(
+                                f"You are roleplaying as a {partner_gender} '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
                                 "to help a Korean learner practice real-life spoken English.\n"
-                                f"{_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko)}\n"
+                                f"{_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko, partner_gender, partner_tone)}\n"
                                 f"Scenario: {situation_en} ({situation_ko}). {description_ko}\n"
                                 f"Learner name: {learner_name or 'Guest'}.\n"
                                 f"Difficulty level ({diff_meta['id']}): {diff_meta['guide_en']}\n"
@@ -1245,6 +1395,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
         }
         is_custom_location = location_id == "custom"
         preset_scene_url = _resolve_preset_scene_url(location_id, situation)
+        learner_gender = _resolve_learner_gender(situation, preset_scene_url)
         return {
             "action": "start_conversation",
             "location": {
@@ -1258,6 +1409,9 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 "title_ko": situation_ko or situation_en,
                 "title_en": situation_en or situation_ko,
                 "partner_role": partner_role,
+                "partner_gender": partner_gender,
+                "learner_gender": learner_gender,
+                "partner_tone": partner_tone,
                 "description_ko": description_ko,
             },
             "difficulty": diff_meta["id"],
@@ -1280,10 +1434,15 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
         sit_ko = str(situation.get("title_ko") or payload.get("situation_ko") or "").strip()
         sit_en = str(situation.get("title_en") or payload.get("situation_en") or sit_ko).strip()
         partner_role = str(situation.get("partner_role") or "Friendly Local").strip()
+        loc_id = str((payload.get("location") or {}).get("id") or "")
+        partner_gender = _resolve_partner_gender(situation, loc_id)
+        learner_gender = _resolve_learner_gender(
+            situation, _resolve_preset_scene_url(loc_id, situation)
+        )
 
         scene_prompt = (
             f"Warm, inviting modern editorial travel illustration of a real-life scene at {loc_en} "
-            f"showing a friendly conversation with a {partner_role} during this situation: {sit_en}. "
+            f"showing a {learner_gender} visitor/traveler having a friendly conversation with a {partner_gender} {partner_role} during this situation: {sit_en}. "
             "Rich cinematic daylight, vivid storytelling details, clean composition, painterly storybook style, "
             "no text overlays, no watermarks, no speech bubbles."
         )
@@ -1303,6 +1462,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             "image_prompt": img_res.get("image_prompt") or scene_prompt,
             "image_provider": img_res.get("provider") or client.image_provider,
             "image_model": img_res.get("image_model") or client.image_model,
+            "learner_gender": learner_gender,
             "is_fallback": bool(img_res.get("is_fallback", False)),
             "fallback_notice": img_res.get("fallback_notice"),
             **_model_info_dict(client),
@@ -1325,6 +1485,8 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
         partner_role = _resolve_partner_role(
             location_id, location_name_en, situation.get("partner_role")
         )
+        partner_gender = _resolve_partner_gender(situation, location_id)
+        partner_tone = _resolve_partner_tone(situation)
         diff_id = str(payload.get("difficulty") or "intermediate").strip().lower()
         diff_meta = _DIFFICULTY_MAP.get(diff_id, _DIFFICULTY_MAP["intermediate"])
         history = payload.get("history") or []
@@ -1334,10 +1496,10 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 location_name_en, partner_role, "", 1, special_condition=special_condition
             )
         else:
-            sys_prompt = (
-                f"You are roleplaying in character as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+            sys_prompt = _localize_prompt(
+                f"You are roleplaying in character as a {partner_gender} '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
                 f"for the scenario: {situation_en} ({situation_ko}).\n"
-                f"{_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko)}\n"
+                f"{_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko, partner_gender, partner_tone)}\n"
                 f"Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
                 f'NEW UNEXPECTED SPECIAL CONDITION JUST HAPPENED: "{special_condition}"\n'
                 "Naturally inform the learner in character about this unexpected situation (2-3 polite, realistic English sentences) "
@@ -1412,7 +1574,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
         if not user_text:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="영어로 대화할 문장을 입력해 주세요.",
+                detail=f"{lang_ko}로 대화할 문장을 입력해 주세요.",
             )
 
         location = payload.get("location") or {}
@@ -1425,6 +1587,8 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
         partner_role = _resolve_partner_role(
             location_id, location_name_en, situation.get("partner_role")
         )
+        partner_gender = _resolve_partner_gender(situation, location_id)
+        partner_tone = _resolve_partner_tone(situation)
         description_ko = str(situation.get("description_ko") or "").strip()
         diff_id = str(payload.get("difficulty") or "intermediate").strip().lower()
         diff_meta = _DIFFICULTY_MAP.get(diff_id, _DIFFICULTY_MAP["intermediate"])
@@ -1449,7 +1613,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 if special_condition
                 else ""
             )
-            sys_prompt = (
+            sys_prompt = _localize_prompt(
                 f"You are playing TWO synchronized roles for a Korean English learner ({learner_name or 'Guest'}):\n"
                 "1. ENGLISH EXPRESSION COACH (EVALUATE THE LEARNER'S LATEST MESSAGE FIRST):\n"
                 f'   The learner just said: "{user_text}"\n'
@@ -1464,9 +1628,9 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 '     CRITICAL RULE FOR "alternative_expressions":\n'
                 "     * Each item MUST convey the EXACT SAME meaning and speaker intent as the learner's message above, just phrased differently (e.g., more polite, more casual, or more native-like).\n"
                 '     * NEVER write a reply to your own next question or a follow-up turn inside "alternative_expressions"!\n\n'
-                f"2. ROLEPLAY PARTNER (GENERATE AFTER EVALUATING): Act naturally in character as '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
+                f"2. ROLEPLAY PARTNER (GENERATE AFTER EVALUATING): Act naturally in character as a {partner_gender} '{partner_role}' at '{location_name_en}' ({location_name_ko}) "
                 f"for the scenario: {situation_en} ({situation_ko}). {description_ko}\n"
-                f"   {_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko)}\n"
+                f"   {_build_role_boundary_instruction(partner_role, location_name_en, location_name_ko, partner_gender, partner_tone)}\n"
                 f"   Difficulty ({diff_meta['id']}): {diff_meta['guide_en']}\n"
                 f"{special_cond_block}"
                 "   Keep your in-character reply concise (2-3 natural English sentences) and keep the conversation flowing.\n"
@@ -1558,7 +1722,8 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 user_sentence=user_text,
                 recommended_expressions=corr_exprs,
                 explanation_ko=feedback.get("explanation_ko") or "",
-                detected_issue_ko=feedback.get("detected_issue_ko") or "더 자연스러운 영어 표현 추천",
+                detected_issue_ko=feedback.get("detected_issue_ko") or f"더 자연스러운 {lang_ko} 표현 추천",
+                lang=lang,
             )
         elif feedback.get("is_natural") and feedback.get("alternative_expressions"):
             saved_note = save_review_note(
@@ -1570,6 +1735,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
                 recommended_expressions=feedback.get("alternative_expressions") or [],
                 explanation_ko=feedback.get("praise_ko") or "같은 뜻으로 써볼 수 있는 더 자연스러운 대안 표현입니다.",
                 detected_issue_ko="같은 뜻의 더 자연스러운 표현",
+                lang=lang,
             )
 
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -1595,7 +1761,7 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             "suggested_replies": turn_res.get("suggested_replies") or [],
             "recommended_expressions": turn_res.get("recommended_expressions") or [],
             "review_saved": saved_note is not None,
-            "review_count_7d": count_recent_review_notes(user_id, days=7),
+            "review_count_7d": count_recent_review_notes(user_id, days=7, lang=lang),
             **_model_info_dict(client),
         }
 
@@ -1616,7 +1782,29 @@ async def run_english_study(payload: dict[str, Any], user_id: int) -> dict[str, 
             "korean_translation": ko_text,
         }
 
+    if action == "speak":
+        src_text = str(payload.get("text") or "").strip()
+        if not src_text:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"음성으로 읽어줄 {lang_ko} 문장을 입력해 주세요.",
+            )
+        voice = str(payload.get("voice") or "").strip() or None
+        gender = str(payload.get("gender") or "").strip().lower() or None
+        tone = str(payload.get("tone") or "").strip().lower() or None
+        speech_res = await client.generate_speech(
+            text=src_text,
+            voice=voice,
+            gender=gender,
+            tone=tone,
+        )
+        return {
+            "action": "speak",
+            **speech_res,
+            **_model_info_dict(client),
+        }
+
     raise HTTPException(
         status_code=status.HTTP_400_BAD_REQUEST,
-        detail=f"지원하지 않는 영어 공부 action입니다: {action}",
+        detail=f"지원하지 않는 {profile['service_name_ko']} action입니다: {action}",
     )

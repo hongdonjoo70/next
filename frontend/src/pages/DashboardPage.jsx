@@ -6,11 +6,10 @@ import AssistantChatbot from '../components/AssistantChatbot';
 import Header from '../components/Header';
 import RecommendBanner from '../components/RecommendBanner';
 import ServiceIconCard from '../components/ServiceIconCard';
-import TodayNewsSection from '../components/TodayNewsSection';
 import TodayWeatherBanner from '../components/TodayWeatherBanner';
 import { markServiceVisitedForSession } from '../utils/assistantChatStorage';
 
-const DEFAULT_CATEGORIES = ['그림', '게임', '주식', '일상생활', '기타'];
+const DEFAULT_CATEGORIES = ['그림', '게임', '주식', '일상생활', '역량강화'];
 
 const CATEGORY_STYLE = {
   그림: {
@@ -32,6 +31,11 @@ const CATEGORY_STYLE = {
     badge: 'bg-amber-50 text-amber-800 border-amber-200',
     dot: 'bg-amber-500',
     activeTab: 'bg-amber-600 text-white border-amber-600',
+  },
+  역량강화: {
+    badge: 'bg-sky-50 text-sky-800 border-sky-200',
+    dot: 'bg-sky-500',
+    activeTab: 'bg-sky-600 text-white border-sky-600',
   },
   기타: {
     badge: 'bg-slate-100 text-slate-700 border-slate-200',
@@ -90,25 +94,33 @@ export default function DashboardPage() {
     }
   };
 
-  const categoryOrder = useMemo(
-    () =>
+  const categoryOrder = useMemo(() => {
+    const baseOrder =
       Array.isArray(dashboard.category_order) && dashboard.category_order.length > 0
-        ? dashboard.category_order
-        : DEFAULT_CATEGORIES,
-    [dashboard.category_order]
-  );
+        ? dashboard.category_order.filter((c) => c !== '기타')
+        : DEFAULT_CATEGORIES;
+    const hasUncategorized = (dashboard.all_services || []).some((svc) => {
+      const cats = Array.isArray(svc.categories) ? svc.categories : [];
+      return !cats.some((cat) => cat !== '기타' && baseOrder.includes(cat));
+    });
+    return hasUncategorized ? [...baseOrder, '기타'] : baseOrder;
+  }, [dashboard.category_order, dashboard.all_services]);
 
-  // Group services by category; a single service can belong to multiple categories
+  // Group services by category; a single service can belong to multiple categories.
+  // '기타' appears only when at least one service does not belong to any other category.
   const categorizedSections = useMemo(() => {
-    const groups = categoryOrder.map((category) => {
+    const nonOtherCategories = categoryOrder.filter((c) => c !== '기타');
+    return categoryOrder.map((category) => {
       const services = (dashboard.all_services || []).filter((svc) => {
         const cats =
           Array.isArray(svc.categories) && svc.categories.length > 0 ? svc.categories : ['기타'];
+        if (category === '기타') {
+          return !cats.some((c) => c !== '기타' && nonOtherCategories.includes(c));
+        }
         return cats.includes(category);
       });
       return { category, services };
     });
-    return groups;
   }, [categoryOrder, dashboard.all_services]);
 
   const visibleSections = useMemo(() => {
@@ -138,7 +150,7 @@ export default function DashboardPage() {
     <div className="min-h-screen bg-slate-50">
       <Header />
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-5 py-8">
         {error && (
           <div
             role="alert"
@@ -161,10 +173,9 @@ export default function DashboardPage() {
             <RecommendBanner
               personalTop3={dashboard.personal_top3}
               globalTop3={dashboard.global_top3}
+              allServices={dashboard.all_services}
               onSelectService={handleSelectService}
             />
-
-            <TodayNewsSection />
 
             <hr className="border-slate-200 my-8" />
 
@@ -181,9 +192,6 @@ export default function DashboardPage() {
                   >
                     전체 서비스 (All Services)
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    카테고리별로 분류되어 있으며, 여러 분야에 해당하는 서비스는 관련 카테고리에 함께 표시됩니다.
-                  </p>
                 </div>
                 <span className="text-xs text-slate-500">
                   총 {dashboard.all_services.length}개 서비스
@@ -240,17 +248,23 @@ export default function DashboardPage() {
                 })}
               </div>
 
-              {/* 카테고리별 서비스 그룹 */}
-              <div className="space-y-7">
+              {/* 카테고리별 서비스 그룹 (한 줄에 최대 4개 아이콘, 2/3 좌우 여백) */}
+              <div
+                className={
+                  renderedSections.length === 1
+                    ? 'max-w-[600px]'
+                    : 'grid grid-cols-1 xl:grid-cols-2 gap-4'
+                }
+              >
                 {renderedSections.map(({ category, items }) => {
                   const style = CATEGORY_STYLE[category] || CATEGORY_STYLE.기타;
                   return (
                     <div
                       key={category}
                       data-testid={`service-category-section-${category}`}
-                      className="rounded-2xl bg-white/80 border border-slate-200/90 p-5 shadow-xs space-y-4"
+                      className="rounded-2xl bg-white/80 border border-slate-200/90 px-3.5 py-4 shadow-xs space-y-3.5"
                     >
-                      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
                         <div className="flex items-center gap-2">
                           <span
                             className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold ${style.badge}`}
@@ -269,7 +283,7 @@ export default function DashboardPage() {
                           해당 카테고리에 등록된 서비스가 없습니다.
                         </div>
                       ) : (
-                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-x-8 gap-y-6 justify-items-center">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-3 sm:gap-x-4 gap-y-4 w-fit max-w-full">
                           {items.map(({ service, testId }) => (
                             <ServiceIconCard
                               key={`${category}-${service.id}`}

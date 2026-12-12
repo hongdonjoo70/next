@@ -11,21 +11,25 @@ from app.models.user import User
 _SERVICE_NUMBER_PREFIX_RE = re.compile(r"^AI\s*Service\s*\d+\s*[·:\-]\s*", re.IGNORECASE)
 _LEADING_AI_PREFIX_RE = re.compile(r"^AI\s+", re.IGNORECASE)
 
-SERVICE_CATEGORIES: list[str] = ["그림", "게임", "주식", "일상생활", "기타"]
+BASE_SERVICE_CATEGORIES: list[str] = ["그림", "게임", "주식", "일상생활", "역량강화"]
+SERVICE_CATEGORIES: list[str] = [*BASE_SERVICE_CATEGORIES, "기타"]
 
 SERVICE_CATEGORY_MAP: dict[str, list[str]] = {
-    "app-01": ["그림", "기타"],
+    "app-01": ["그림"],
     "app-02": ["그림"],
     "app-03": ["주식"],
-    "app-04": ["기타"],
+    "app-04": ["역량강화"],
     "app-05": ["일상생활"],
-    "app-06": ["일상생활", "기타"],
+    "app-06": ["일상생활"],
     "app-07": ["게임"],
     "app-08": ["게임"],
     "app-09": ["그림", "일상생활"],
-    "app-10": ["일상생활", "기타"],
-    "app-11": ["일상생활", "기타"],
-    "app-12": ["게임"],
+    "app-10": ["역량강화"],
+    "app-11": ["역량강화"],
+    "app-12": ["게임", "역량강화"],
+    "app-13": ["역량강화"],
+    "app-14": ["역량강화"],
+    "app-15": ["역량강화"],
 }
 
 
@@ -33,6 +37,18 @@ def get_service_categories(slug: str) -> list[str]:
     """Return ordered category list for a service slug (supports multi-category membership)."""
     cats = SERVICE_CATEGORY_MAP.get(slug)
     return list(cats) if cats else ["기타"]
+
+
+def build_visible_category_order(services_categories: list[list[str]]) -> list[str]:
+    """Return ordered categories, appending '기타' only if a service has no other category."""
+    order = list(BASE_SERVICE_CATEGORIES)
+    has_uncategorized = any(
+        not any(cat != "기타" and cat in BASE_SERVICE_CATEGORIES for cat in (cats or []))
+        for cats in services_categories
+    )
+    if has_uncategorized:
+        order.append("기타")
+    return order
 
 
 def format_service_display_name(slug: str, name: str) -> str:
@@ -166,6 +182,36 @@ DEFAULT_SERVICES = [
         "route_path": "/apps/app-12",
         "is_active": True,
         "default_order": 12,
+    },
+    {
+        "slug": "app-13",
+        "name": "프랑스어 공부",
+        "description": "영어 공부와 같은 공항·식당·호텔 등 장소와 상황·장면 그림으로 실전 프랑스어 회화를 연습하고 부자연스러운 프랑스어 문장은 자연스러운 예시문으로 교정해 드립니다",
+        "icon_key": "Languages",
+        "badge_color": "indigo",
+        "route_path": "/apps/app-13",
+        "is_active": True,
+        "default_order": 13,
+    },
+    {
+        "slug": "app-14",
+        "name": "일본어 공부",
+        "description": "영어 공부와 같은 공항·식당·호텔 등 장소와 상황·장면 그림으로 실전 일본어 회화를 연습하고 부자연스러운 일본어 문장은 자연스러운 예시문으로 교정해 드립니다",
+        "icon_key": "Languages",
+        "badge_color": "rose",
+        "route_path": "/apps/app-14",
+        "is_active": True,
+        "default_order": 14,
+    },
+    {
+        "slug": "app-15",
+        "name": "스페인어 공부",
+        "description": "영어 공부와 같은 공항·식당·호텔 등 장소와 상황·장면 그림으로 실전 스페인어 회화를 연습하고 부자연스러운 스페인어 문장은 자연스러운 예시문으로 교정해 드립니다",
+        "icon_key": "Languages",
+        "badge_color": "amber",
+        "route_path": "/apps/app-15",
+        "is_active": True,
+        "default_order": 15,
     },
 ]
 

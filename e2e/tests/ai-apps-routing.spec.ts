@@ -34,7 +34,7 @@ test.describe('All AI Apps Routing (TC-06)', () => {
     await expect(app01Title).toBeVisible();
     const imgLoaded = await app01Img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
     expect(imgLoaded).toBe(true);
-    await expect(app01Card).toHaveText('AI 스토리북 스튜디오');
+    await expect(app01Card).toHaveText('스토리북 스튜디오');
     await expect(app01Card).not.toContainText('초안과 지역');
 
     const app01CardBox = await app01Card.boundingBox();
@@ -45,12 +45,13 @@ test.describe('All AI Apps Routing (TC-06)', () => {
     expect(app02CardBox).not.toBeNull();
     expect(app01ImgBox).not.toBeNull();
     expect(app01TitleBox).not.toBeNull();
-    // 1.5x image (144px on desktop) inside a card widened 1.2x (~216px) with wide horizontal gap
-    expect(app01ImgBox!.width).toBeGreaterThanOrEqual(118);
-    expect(app01ImgBox!.width).toBeLessThanOrEqual(156);
-    expect(app01CardBox!.width).toBeGreaterThanOrEqual(190);
-    expect(app01CardBox!.width).toBeLessThanOrEqual(225);
-    expect(app02CardBox!.x - (app01CardBox!.x + app01CardBox!.width)).toBeGreaterThanOrEqual(40);
+    // 2/3 compact icon image (80px mobile / 96px desktop) inside a compact card (~128px max-w), 2 services per row
+    expect(app01ImgBox!.width).toBeGreaterThanOrEqual(76);
+    expect(app01ImgBox!.width).toBeLessThanOrEqual(104);
+    expect(app01CardBox!.width).toBeGreaterThanOrEqual(112);
+    expect(app01CardBox!.width).toBeLessThanOrEqual(140);
+    expect(app02CardBox!.x - (app01CardBox!.x + app01CardBox!.width)).toBeGreaterThanOrEqual(12);
+    expect(app02CardBox!.x - (app01CardBox!.x + app01CardBox!.width)).toBeLessThanOrEqual(24);
     expect(app01ImgBox!.y + app01ImgBox!.height).toBeLessThanOrEqual(app01TitleBox!.y + 4);
 
     const allIcons = page.locator('[data-testid^="service-icon-"]');

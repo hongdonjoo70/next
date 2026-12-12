@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.seed import (
-    SERVICE_CATEGORIES,
+    build_visible_category_order,
     format_service_display_name,
     get_service_categories,
 )
@@ -201,19 +201,26 @@ def get_dashboard_data(db: Session, user_id: int) -> DashboardResponse:
             )
             used_personal_ids.add(svc.id)
 
-    all_services = [
-        AIServiceItem.model_validate(svc).model_copy(
-            update={
-                "name": format_service_display_name(svc.slug, svc.name),
-                "categories": get_service_categories(svc.slug),
-            }
+    all_services = []
+    for svc in active_services:
+        my_clicks, my_duration, _ = personal_stats.get(svc.id, (0, 0, None))
+        total_clicks, total_duration, _ = global_stats.get(svc.id, (0, 0, None))
+        all_services.append(
+            AIServiceItem.model_validate(svc).model_copy(
+                update={
+                    "name": format_service_display_name(svc.slug, svc.name),
+                    "categories": get_service_categories(svc.slug),
+                    "my_clicks": my_clicks,
+                    "my_duration_seconds": my_duration,
+                    "total_clicks": total_clicks,
+                    "total_duration_seconds": total_duration,
+                }
+            )
         )
-        for svc in active_services
-    ]
 
     return DashboardResponse(
         personal_top3=personal_top3,
         global_top3=global_top3,
         all_services=all_services,
-        category_order=list(SERVICE_CATEGORIES),
+        category_order=build_visible_category_order([svc.categories for svc in all_services]),
     )

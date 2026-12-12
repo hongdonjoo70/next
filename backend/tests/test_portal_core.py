@@ -226,6 +226,12 @@ def test_usage_tracking_and_recommendations(client):
     assert dash_b["personal_top3"][0]["is_fallback"] is False
     assert dash_b["global_top3"][0]["slug"] == "app-05"
 
+    all_by_slug = {s["slug"]: s for s in dash_b["all_services"]}
+    assert all_by_slug["app-02"]["my_clicks"] == 1
+    assert all_by_slug["app-05"]["my_clicks"] == 0
+    assert all_by_slug["app-05"]["total_clicks"] == 2
+    assert all_by_slug["app-05"]["total_duration_seconds"] >= 60
+
 
 def test_registered_services_hide_service_number_while_placeholders_keep_it(client):
     from app.db.seed import seed_initial_data
@@ -250,15 +256,37 @@ def test_registered_services_hide_service_number_while_placeholders_keep_it(clie
     assert by_slug["app-09"] == "그림일기"
     assert by_slug["app-10"] == "독서 토론"
     assert by_slug["app-12"] == "역량 게임 연습장"
-    assert dash["category_order"] == ["그림", "게임", "주식", "일상생활", "기타"]
+    assert dash["category_order"] == ["그림", "게임", "주식", "일상생활", "역량강화"]
     assert "그림" in cats_by_slug["app-09"] and "일상생활" in cats_by_slug["app-09"]
-    assert "일상생활" in cats_by_slug["app-10"] and "기타" in cats_by_slug["app-10"]
-    assert "그림" in cats_by_slug["app-01"]
-    assert "그림" in cats_by_slug["app-02"]
-    assert "주식" in cats_by_slug["app-03"]
+    assert cats_by_slug["app-04"] == ["역량강화"]
+    assert cats_by_slug["app-10"] == ["역량강화"]
+    assert cats_by_slug["app-11"] == ["역량강화"]
+    assert cats_by_slug["app-01"] == ["그림"]
+    assert cats_by_slug["app-02"] == ["그림"]
+    assert cats_by_slug["app-03"] == ["주식"]
+    assert cats_by_slug["app-06"] == ["일상생활"]
     assert "게임" in cats_by_slug["app-07"] and "게임" in cats_by_slug["app-08"]
-    assert cats_by_slug["app-12"] == ["게임"]
+    assert cats_by_slug["app-12"] == ["게임", "역량강화"]
     assert "일상생활" in cats_by_slug["app-05"]
+
+    # Dynamic '기타' rule: only included when an active service belongs to no other category
+    from app.db.seed import build_visible_category_order
+
+    assert build_visible_category_order([["그림"], ["역량강화"]]) == [
+        "그림",
+        "게임",
+        "주식",
+        "일상생활",
+        "역량강화",
+    ]
+    assert build_visible_category_order([["그림"], ["기타"]]) == [
+        "그림",
+        "게임",
+        "주식",
+        "일상생활",
+        "역량강화",
+        "기타",
+    ]
     for slug in ("app-01", "app-02", "app-03", "app-04", "app-05", "app-06", "app-07", "app-08", "app-09"):
         assert "AI" not in by_slug[slug]
         detail = client.get(f"/api/services/{slug}", headers=headers).json()

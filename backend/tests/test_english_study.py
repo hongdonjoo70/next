@@ -581,3 +581,342 @@ def test_default_partner_role_is_location_resident_or_staff(client):
     custom_res = custom_start.json()["result"]
     assert custom_res["situation"]["partner_role"] == "Local Staff / Host at Bakery"
     assert "Local Staff / Host at Bakery" in custom_res["opening_message"]["text"]
+
+
+def test_english_study_speech_follows_openai_default_and_custom_cosyvoice(client, monkeypatch):
+    headers = _register_and_login(client, "speech_user")
+
+    # 1. Default provider is openai -> speech slot uses OpenAI's default TTS model (gpt-4o-mini-tts)
+    settings_res = client.get("/api/ai-settings/me", headers=headers)
+    assert settings_res.status_code == 200
+    specs = {s["service_key"]: s for s in settings_res.json()["service_specs"]}
+    app11_slots = {sl["slot_key"]: sl for sl in specs["app-11"]["slots"]}
+    assert "speech" in app11_slots
+    assert app11_slots["speech"]["kind"] == "speech"
+    assert app11_slots["speech"]["effective_provider"] == "openai"
+    assert app11_slots["speech"]["effective_model"] == "gpt-4o-mini-tts"
+
+    init_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "init"},
+        headers=headers,
+    )
+    assert init_res.status_code == 200
+    init_data = init_res.json()["result"]
+    assert init_data["speech_provider"] == "openai"
+    assert init_data["speech_model"] == "gpt-4o-mini-tts"
+
+    # Mock mode speak under openai returns playable WAV data URI
+    speak_openai_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "speak", "text": "Hello! Which bus goes to City Hall?"},
+        headers=headers,
+    )
+    assert speak_openai_res.status_code == 200
+    sp_oai = speak_openai_res.json()["result"]
+    assert sp_oai["speech_provider"] == "openai"
+    assert sp_oai["speech_model"] == "gpt-4o-mini-tts"
+    assert sp_oai["audio_url"].startswith("data:audio/wav;base64,")
+    assert sp_oai["is_mock"] is True
+
+    # 2. Switch app-11 speech slot to custom -> automatically defaults to cosyvoice3-0.5b
+    upd_res = client.put(
+        "/api/ai-settings/me",
+        headers=headers,
+        json={
+            "provider": "openai",
+            "model": "gpt-6-luna",
+            "service_models": {
+                "app-11": {
+                    "speech": {"provider": "custom"},
+                }
+            },
+        },
+    )
+    assert upd_res.status_code == 200
+    upd_specs = {s["service_key"]: s for s in upd_res.json()["service_specs"]}
+    upd_speech_slot = next(
+        sl for sl in upd_specs["app-11"]["slots"] if sl["slot_key"] == "speech"
+    )
+    assert upd_speech_slot["effective_provider"] == "custom"
+    assert upd_speech_slot["effective_model"] == "cosyvoice3-0.5b"
+
+    # 3. Non-mock path (mocked SDK transport) targets Custom base_url + cosyvoice3-0.5b
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("OPENAI_MOCK_MODE", "false")
+    monkeypatch.setenv("CUSTOM_AI_API_KEY", "custom-test-key-0001")
+    monkeypatch.setenv("CUSTOM_AI_BASE_URL", "https://open.hasa.re.kr/v1")
+    get_settings.cache_clear()
+
+    fake_audio = MagicMock()
+    fake_audio.content = b"ID3\x04\x00\x00\x00\x00\x00\x00mockmp3bytes"
+    mock_speech_create = AsyncMock(return_value=fake_audio)
+
+    captured_clients = []
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            captured_clients.append(kwargs)
+            self.audio = MagicMock()
+            self.audio.speech = MagicMock()
+            self.audio.speech.create = mock_speech_create
+
+    try:
+        with patch("app.core.openai_client.AsyncOpenAI", side_effect=FakeAsyncOpenAI):
+            live_res = client.post(
+                "/api/ai-apps/app-11/run",
+                json={"action": "speak", "text": "Two tickets, please."},
+                headers=headers,
+            )
+        assert live_res.status_code == 200
+        live_data = live_res.json()["result"]
+        assert live_data["speech_provider"] == "custom"
+        assert live_data["speech_model"] == "cosyvoice3-0.5b"
+        assert live_data["base_url"] == "https://open.hasa.re.kr/v1"
+        assert live_data["mime_type"] == "audio/mpeg"
+        assert live_data["audio_url"].startswith("data:audio/mpeg;base64,")
+        assert live_data["is_fallback"] is False
+        assert any(c.get("base_url") == "https://open.hasa.re.kr/v1" for c in captured_clients)
+        assert mock_speech_create.await_args.kwargs["model"] == "cosyvoice3-0.5b"
+        assert mock_speech_create.await_args.kwargs["input"] == "Two tickets, please."
+
+        # 4. Also verify non-mock OpenAI provider calls OpenAI TTS model (gpt-4o-mini-tts)
+        client.put(
+            "/api/ai-settings/me",
+            headers=headers,
+            json={"provider": "openai", "model": "gpt-6-luna", "service_models": {}},
+        )
+        mock_speech_create.reset_mock()
+        with patch("app.core.openai_client.AsyncOpenAI", side_effect=FakeAsyncOpenAI):
+            oai_live_res = client.post(
+                "/api/ai-apps/app-11/run",
+                json={"action": "speak", "text": "One coffee, please."},
+                headers=headers,
+            )
+        assert oai_live_res.status_code == 200
+        oai_live = oai_live_res.json()["result"]
+        assert oai_live["speech_provider"] == "openai"
+        assert oai_live["speech_model"] == "gpt-4o-mini-tts"
+        assert mock_speech_create.await_args.kwargs["model"] == "gpt-4o-mini-tts"
+    finally:
+        monkeypatch.setenv("OPENAI_MOCK_MODE", "true")
+        get_settings.cache_clear()
+
+
+def test_english_study_gender_voice_selection_for_immigration_and_default(client):
+    headers = _register_and_login(client, "gender_voice_user")
+
+    init_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "init"},
+        headers=headers,
+    )
+    assert init_res.status_code == 200
+    locs = {loc["id"]: loc for loc in init_res.json()["result"]["locations"]}
+
+    # Immigration Officer (airport_2) -> male
+    airport_2 = next(s for s in locs["airport"]["situations"] if s["id"] == "airport_2")
+    assert airport_2["partner_gender"] == "male"
+
+    start_imm = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "airport",
+            "situation": airport_2,
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert start_imm.status_code == 200
+    assert start_imm.json()["result"]["situation"]["partner_gender"] == "male"
+
+    speak_male = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "speak",
+            "text": "What is the purpose of your visit?",
+            "gender": "male",
+        },
+        headers=headers,
+    )
+    assert speak_male.status_code == 200
+    assert speak_male.json()["result"]["gender"] == "male"
+    assert speak_male.json()["result"]["voice"] == "onyx"
+
+    # Other roles (e.g., bus_stop_1 Ticket Seller) -> default female
+    bus_stop_1 = next(s for s in locs["bus_stop"]["situations"] if s["id"] == "bus_stop_1")
+    start_bus = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "bus_stop",
+            "situation": bus_stop_1,
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert start_bus.status_code == 200
+    assert start_bus.json()["result"]["situation"]["partner_gender"] == "female"
+
+    speak_female = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "speak",
+            "text": "Bus 102 goes straight to City Hall.",
+            "gender": "female",
+        },
+        headers=headers,
+    )
+    assert speak_female.status_code == 200
+    assert speak_female.json()["result"]["gender"] == "female"
+    assert speak_female.json()["result"]["voice"] == "nova"
+
+
+def test_english_study_date_scenario_uses_warm_intimate_voice_and_tone(client, monkeypatch):
+    headers = _register_and_login(client, "date_voice_user")
+
+    init_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "init"},
+        headers=headers,
+    )
+    assert init_res.status_code == 200
+    locs = {loc["id"]: loc for loc in init_res.json()["result"]["locations"]}
+    restaurant_6 = next(
+        s for s in locs["restaurant"]["situations"] if s["id"] == "restaurant_6"
+    )
+
+    start_date = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "restaurant",
+            "situation": restaurant_6,
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert start_date.status_code == 200
+    assert start_date.json()["result"]["situation"]["partner_tone"] == "date"
+
+    # Mock mode uses warm date voice (shimmer for female, echo for male)
+    speak_date_female = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "speak",
+            "text": "This place looks so cozy! What would you like to share?",
+            "gender": "female",
+            "tone": "date",
+        },
+        headers=headers,
+    )
+    assert speak_date_female.status_code == 200
+    assert speak_date_female.json()["result"]["tone"] == "date"
+    assert speak_date_female.json()["result"]["voice"] == "shimmer"
+
+    speak_date_male = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "speak",
+            "text": "Anything you like — I'm just glad we're here together.",
+            "gender": "male",
+            "tone": "date",
+        },
+        headers=headers,
+    )
+    assert speak_date_male.status_code == 200
+    assert speak_date_male.json()["result"]["tone"] == "date"
+    assert speak_date_male.json()["result"]["voice"] == "echo"
+
+    # Non-mock OpenAI gpt-4o-mini-tts passes warm instructions + speed=0.95
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("OPENAI_MOCK_MODE", "false")
+    get_settings.cache_clear()
+
+    fake_audio = MagicMock()
+    fake_audio.content = b"ID3\x04\x00\x00\x00\x00\x00\x00mockdateaudio"
+    mock_speech_create = AsyncMock(return_value=fake_audio)
+
+    class FakeAsyncOpenAI:
+        def __init__(self, **kwargs):
+            self.audio = MagicMock()
+            self.audio.speech = MagicMock()
+            self.audio.speech.create = mock_speech_create
+
+    try:
+        with patch("app.core.openai_client.AsyncOpenAI", side_effect=FakeAsyncOpenAI):
+            live_date = client.post(
+                "/api/ai-apps/app-11/run",
+                json={
+                    "action": "speak",
+                    "text": "You look wonderful tonight.",
+                    "gender": "female",
+                    "tone": "date",
+                },
+                headers=headers,
+            )
+        assert live_date.status_code == 200
+        kwargs = mock_speech_create.await_args.kwargs
+        assert kwargs["voice"] == "shimmer"
+        assert kwargs["speed"] == 0.95
+        assert "warm, affectionate" in kwargs["instructions"]
+    finally:
+        monkeypatch.setenv("OPENAI_MOCK_MODE", "true")
+        get_settings.cache_clear()
+
+
+def test_english_study_learner_voice_gender_matches_scene_illustration(client):
+    headers = _register_and_login(client, "learner_gender_user")
+
+    init_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "init"},
+        headers=headers,
+    )
+    assert init_res.status_code == 200
+    locs = {loc["id"]: loc for loc in init_res.json()["result"]["locations"]}
+
+    # Scene depicting male traveler (e.g., airport_1 check-in, restaurant_1) -> learner_gender == 'male'
+    airport_1 = next(s for s in locs["airport"]["situations"] if s["id"] == "airport_1")
+    start_male_scene = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "airport",
+            "situation": airport_1,
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert start_male_scene.status_code == 200
+    male_res = start_male_scene.json()["result"]
+    assert male_res["preset_scene_url"] == "/english-scenes/airport_checkin.jpg"
+    assert male_res["situation"]["partner_gender"] == "female"
+    assert male_res["situation"]["learner_gender"] == "male"
+
+    # Scenes depicting female traveler/shopper (airport_3 delay, airport_5 duty-free) -> learner_gender == 'female'
+    for sit_id, expected_url in (
+        ("airport_3", "/english-scenes/airport_delay.jpg"),
+        ("airport_5", "/english-scenes/airport_dutyfree.jpg"),
+    ):
+        sit = next(s for s in locs["airport"]["situations"] if s["id"] == sit_id)
+        start_female_scene = client.post(
+            "/api/ai-apps/app-11/run",
+            json={
+                "action": "start_conversation",
+                "location_id": "airport",
+                "situation": sit,
+                "difficulty": "intermediate",
+            },
+            headers=headers,
+        )
+        assert start_female_scene.status_code == 200
+        female_res = start_female_scene.json()["result"]
+        assert female_res["preset_scene_url"] == expected_url
+        assert female_res["situation"]["learner_gender"] == "female"
+

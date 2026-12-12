@@ -64,7 +64,7 @@ test.describe("Today's News RSS Widget", () => {
     resetTestDb();
   });
 
-  test('displays 5 RSS headlines on login and shows article content on headline click', async ({
+  test('does not display Today News section on the main dashboard after login', async ({
     page,
     request,
   }) => {
@@ -79,26 +79,10 @@ test.describe("Today's News RSS Widget", () => {
     let callCount = 0;
     await page.route('**/api/news/today**', async (route) => {
       callCount += 1;
-      const isRefresh = route.request().url().includes('refresh=true');
-      const payload = isRefresh
-        ? {
-            ...MOCK_NEWS_INITIAL,
-            items: [
-              {
-                ...MOCK_NEWS_INITIAL.items[0],
-                id: 'news-refreshed-1',
-                title: '새로고침된 최신 속보',
-                summary: '새로고침 후 불러온 최신 뉴스 내용입니다.',
-              },
-              ...MOCK_NEWS_INITIAL.items.slice(1),
-            ],
-          }
-        : MOCK_NEWS_INITIAL;
-
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(MOCK_NEWS_INITIAL),
       });
     });
 
@@ -107,37 +91,8 @@ test.describe("Today's News RSS Widget", () => {
       password: user.password,
     });
 
-    const section = page.getByTestId('today-news-section');
-    await expect(section).toBeVisible();
-
-    for (let i = 0; i < 5; i++) {
-      await expect(page.getByTestId(`news-item-${i}`)).toBeVisible();
-    }
-    await expect(page.getByTestId('news-item-0')).toContainText(
-      '오늘의 AI 기술 동향 요약'
-    );
-
-    // Click headline to open detail dialog
-    await page.getByTestId('news-item-0').click();
-    const dialog = page.getByTestId('news-detail-dialog');
-    await expect(dialog).toBeVisible();
-    await expect(page.getByTestId('news-dialog-content')).toContainText(
-      'AI 플랫폼과 에이전트 기술이 빠르게 확산되고 있습니다.'
-    );
-    await expect(page.getByTestId('news-dialog-external-link')).toHaveAttribute(
-      'href',
-      'https://news.example.com/article-1'
-    );
-
-    // Close dialog
-    await page.getByTestId('news-dialog-close-btn').click();
-    await expect(dialog).not.toBeVisible();
-
-    // Refresh news feed
-    await page.getByTestId('news-refresh-btn').click();
-    await expect(page.getByTestId('news-item-0')).toContainText(
-      '새로고침된 최신 속보'
-    );
-    expect(callCount).toBeGreaterThanOrEqual(2);
+    await expect(page.getByTestId('all-services-section')).toBeVisible();
+    await expect(page.getByTestId('today-news-section')).toHaveCount(0);
+    expect(callCount).toBe(0);
   });
 });

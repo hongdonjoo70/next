@@ -23,9 +23,10 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
     await registerUserViaApi(request, user);
     await loginViaUI(page, { username: user.username, password: user.password });
 
-    // Dashboard shows 영어 공부 in 일상생활 & 기타 categories
-    await expect(page.getByTestId('service-category-section-일상생활')).toContainText('영어 공부');
-    await expect(page.getByTestId('service-category-section-기타')).toContainText('영어 공부');
+    // Dashboard shows 영어 공부 in 역량강화 (and hides 기타 when no uncategorized services exist)
+    await expect(page.getByTestId('service-category-section-역량강화')).toContainText('영어 공부');
+    await expect(page.getByTestId('service-category-section-기타')).toHaveCount(0);
+    await expect(page.getByTestId('service-category-tab-기타')).toHaveCount(0);
     await page.getByTestId('service-icon-app-11').click();
     await expect(page).toHaveURL(/\/apps\/app-11/);
     await expect(page.getByTestId('english-study-title')).toHaveText('영어 공부');
@@ -89,14 +90,43 @@ test.describe('Standalone English Study App Spec (app-11)', () => {
     await page.getByTestId('english-expressions-toggle-btn').click();
     await expect(page.getByTestId('english-recommended-expressions-panel')).toBeVisible();
     await expect(page.getByTestId('english-recommended-expr-0')).toBeVisible();
+    await expect(page.getByTestId('english-expr-speak-btn-0')).toBeVisible();
     await page.getByTestId('english-recommended-expr-0').click();
     await expect(page.getByTestId('english-chat-input')).not.toHaveValue('');
+
+    // Learner draft preview TTS button triggers speak API with scene-matched male voice
+    await expect(page.getByTestId('english-learner-voice-gender-toggle')).toContainText('내 목소리: 남성');
+    await expect(page.getByTestId('english-draft-speak-btn')).toBeVisible();
+    await expect(page.getByTestId('english-draft-speak-btn')).toBeEnabled();
+    const draftSpeakReqPromise = page.waitForRequest(
+      (req) =>
+        req.url().includes('/api/ai-apps/') &&
+        req.method() === 'POST' &&
+        req.postDataJSON()?.action === 'speak'
+    );
+    await page.getByTestId('english-draft-speak-btn').click();
+    const draftSpeakReq = await draftSpeakReqPromise;
+    expect(draftSpeakReq.postDataJSON()?.text).toBeTruthy();
+    expect(draftSpeakReq.postDataJSON()?.gender).toBe('male');
 
     // 4) Send an awkward English sentence -> icon-only by default, card opens ONLY when icon clicked!
     await page
       .getByTestId('english-chat-input')
       .fill('I want change my seat to window and give me medium steak.');
     await page.getByTestId('english-chat-send-btn').click();
+    const userSpeakBtn = page.locator('[data-testid^="english-user-speak-btn-"]').first();
+    await expect(userSpeakBtn).toBeVisible({ timeout: 8000 });
+    const userSpeakReqPromise = page.waitForRequest(
+      (req) =>
+        req.url().includes('/api/ai-apps/') &&
+        req.method() === 'POST' &&
+        req.postDataJSON()?.action === 'speak' &&
+        req.postDataJSON()?.text?.includes('I want change my seat')
+    );
+    await userSpeakBtn.click();
+    const userSpeakReq = await userSpeakReqPromise;
+    expect(userSpeakReq.postDataJSON()?.text).toContain('I want change my seat');
+    expect(userSpeakReq.postDataJSON()?.gender).toBe('male');
     const correctionIcon = page.locator('[data-testid^="english-correction-icon-"]').first();
     await expect(correctionIcon).toBeVisible({ timeout: 8000 });
     await expect(page.locator('[data-testid^="english-correction-card-"]')).toHaveCount(0);

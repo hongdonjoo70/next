@@ -15,16 +15,43 @@ import {
   Shuffle,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
+  Volume2,
+  VolumeX,
   Wand2,
   X,
   Zap,
 } from 'lucide-react';
 import { callEnglishStudy } from './api';
 import { useAuth } from '../../context/AuthContext';
+import { getStudyLanguage } from './languages';
 
-export default function EnglishStudyApp({ service }) {
+// Curated scene illustrations where the depicted learner ("대화당사자") is female; all other preset scenes depict a male learner.
+const FEMALE_LEARNER_SCENE_URLS = new Set([
+  '/english-scenes/airport_delay.jpg',
+  '/english-scenes/airport_dutyfree.jpg',
+]);
+
+function resolveLearnerVoiceGenderFromScene(situation, sceneUrl = '') {
+  const explicit = String(situation?.learner_gender || '').trim().toLowerCase();
+  if (explicit === 'male' || explicit === 'female') {
+    return explicit;
+  }
+  const cleanUrl = String(sceneUrl || '').split('?')[0].trim();
+  if (FEMALE_LEARNER_SCENE_URLS.has(cleanUrl)) {
+    return 'female';
+  }
+  const sitId = String(situation?.id || '').trim().toLowerCase();
+  if (sitId === 'airport_3' || sitId === 'airport_5') {
+    return 'female';
+  }
+  return 'male';
+}
+
+export default function EnglishStudyApp({ service, language = 'en' }) {
   const slug = service.slug;
+  const L = getStudyLanguage(language);
   const { user } = useAuth();
   const learnerName = (user?.name || user?.username || '').trim();
 
@@ -37,6 +64,8 @@ export default function EnglishStudyApp({ service }) {
     model: '',
     image_provider: 'openai',
     image_model: '',
+    speech_provider: 'openai',
+    speech_model: '',
   });
   const [locations, setLocations] = useState([]);
   const [difficulties, setDifficulties] = useState([
@@ -80,6 +109,16 @@ export default function EnglishStudyApp({ service }) {
   const [translatingIds, setTranslatingIds] = useState({});
   const [openFeedbackIds, setOpenFeedbackIds] = useState({});
 
+  // Speech / TTS playback state
+  const [autoSpeak, setAutoSpeak] = useState(false);
+  const [voiceGender, setVoiceGender] = useState('female');
+  const [learnerVoiceGender, setLearnerVoiceGender] = useState('male');
+  const [voiceTone, setVoiceTone] = useState('default'); // 'default' | 'date'
+  const [speakingKey, setSpeakingKey] = useState('');
+  const [loadingSpeakKey, setLoadingSpeakKey] = useState('');
+  const [speechNotice, setSpeechNotice] = useState('');
+  const audioRef = useRef(null);
+
   // Mid-conversation special condition / unexpected twist controls
   const [specialPresets, setSpecialPresets] = useState([]);
   const [activeSpecialCondition, setActiveSpecialCondition] = useState('');
@@ -96,8 +135,122 @@ export default function EnglishStudyApp({ service }) {
       model: res.model || prev.model,
       image_provider: res.image_provider || prev.image_provider,
       image_model: res.image_model || prev.image_model,
+      speech_provider: res.speech_provider || prev.speech_provider,
+      speech_model: res.speech_model || prev.speech_model,
     }));
   }, []);
+
+  const stopSpeech = useCallback(() => {
+    if (audioRef.current) {
+      try {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      } catch {
+        // ignore audio stop errors
+      }
+      audioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis cancel errors
+      }
+    }
+    setSpeakingKey('');
+    setLoadingSpeakKey('');
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopSpeech();
+    };
+  }, [stopSpeech]);
+
+  const handleSpeakText = useCallback(
+    async (text, key, genderOverride = null, toneOverride = null) => {
+      const cleaned = String(text || '').trim();
+      if (!cleaned) return;
+      if (speakingKey === key || loadingSpeakKey === key) {
+        stopSpeech();
+        return;
+      }
+      stopSpeech();
+      setSpeechNotice('');
+      setLoadingSpeakKey(key);
+      const effectiveGender = genderOverride || voiceGender || 'female';
+      const effectiveTone = toneOverride || voiceTone || 'default';
+      try {
+        const res = await callEnglishStudy(slug, 'speak', {
+          text: cleaned,
+          gender: effectiveGender,
+          tone: effectiveTone,
+        });
+        applyModelInfo(res);
+        setLoadingSpeakKey('');
+
+        if (res?.fallback_notice) {
+          setSpeechNotice(res.fallback_notice);
+        }
+
+        if (res?.audio_url) {
+          const audio = new Audio(res.audio_url);
+          audioRef.current = audio;
+          setSpeakingKey(key);
+          audio.onended = () => {
+            if (audioRef.current === audio) {
+              audioRef.current = null;
+            }
+            setSpeakingKey('');
+          };
+          audio.onerror = () => {
+            if (audioRef.current === audio) {
+              audioRef.current = null;
+            }
+            setSpeakingKey('');
+          };
+          await audio.play().catch(() => {
+            setSpeakingKey('');
+          });
+          return;
+        }
+
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          const utter = new SpeechSynthesisUtterance(cleaned);
+          utter.lang = L.speechLang;
+          const voices = window.speechSynthesis.getVoices?.() || [];
+          const langPrefix = new RegExp(`^${L.code}`, 'i');
+          const enVoices = voices.filter((v) => langPrefix.test(v.lang || ''));
+          const maleRx = /\b(male|david|mark|george|daniel|alex|james|guy|ryan|andrew|christopher)\b/i;
+          const femaleRx = /\b(female|zira|samantha|victoria|karen|hazel|susan|aria|jenny|sonia|emma|ava)\b/i;
+          const picked =
+            effectiveGender === 'male'
+              ? enVoices.find((v) => maleRx.test(v.name || ''))
+              : enVoices.find((v) => femaleRx.test(v.name || ''));
+          if (picked) {
+            utter.voice = picked;
+          } else {
+            utter.pitch = effectiveGender === 'male' ? 0.85 : 1.05;
+          }
+          if (effectiveTone === 'date') {
+            utter.rate = 0.94;
+            if (!picked) {
+              utter.pitch = effectiveGender === 'male' ? 0.9 : 1.08;
+            }
+          }
+          setSpeakingKey(key);
+          utter.onend = () => setSpeakingKey('');
+          utter.onerror = () => setSpeakingKey('');
+          window.speechSynthesis.speak(utter);
+        }
+      } catch (err) {
+        setLoadingSpeakKey('');
+        setSpeakingKey('');
+        setErrorMsg(err.response?.data?.detail || `${L.ko} 음성 읽기에 실패했습니다.`);
+      }
+    },
+    [slug, L, voiceGender, voiceTone, speakingKey, loadingSpeakKey, stopSpeech, applyModelInfo]
+  );
 
   const fetchInit = useCallback(async () => {
     setLoadingInit(true);
@@ -120,7 +273,7 @@ export default function EnglishStudyApp({ service }) {
         }
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.detail || '영어 공부 설정 정보를 불러오지 못했습니다.');
+      setErrorMsg(err.response?.data?.detail || `${L.serviceName} 설정 정보를 불러오지 못했습니다.`);
     } finally {
       setLoadingInit(false);
     }
@@ -226,7 +379,7 @@ export default function EnglishStudyApp({ service }) {
         customPartnerRole.trim() ||
         currentLocation.default_partner_role ||
         'Local Staff / Host at the Location',
-      description_ko: '사용자가 직접 설정한 실전 영어 대화 상황입니다.',
+      description_ko: `사용자가 직접 설정한 실전 ${L.ko} 대화 상황입니다.`,
       is_custom_situation: true,
     };
     setExtraSituationsByLoc((prev) => ({
@@ -253,6 +406,9 @@ export default function EnglishStudyApp({ service }) {
         if (imgRes?.image_url) {
           setSceneImageUrl(imgRes.image_url);
           setSceneIsAiGenerated(true);
+        }
+        if (imgRes?.learner_gender === 'male' || imgRes?.learner_gender === 'female') {
+          setLearnerVoiceGender(imgRes.learner_gender);
         }
         if (imgRes?.fallback_notice) {
           setSceneFallbackNotice(imgRes.fallback_notice);
@@ -301,9 +457,26 @@ export default function EnglishStudyApp({ service }) {
         situation: res.situation,
         difficulty: res.difficulty || diff,
       };
+      const nextGender = res?.situation?.partner_gender === 'male' ? 'male' : 'female';
+      const nextLearnerGender = resolveLearnerVoiceGenderFromScene(
+        res?.situation,
+        res?.preset_scene_url
+      );
+      const nextTone = res?.situation?.partner_tone === 'date' ? 'date' : 'default';
+      setVoiceGender(nextGender);
+      setLearnerVoiceGender(nextLearnerGender);
+      setVoiceTone(nextTone);
       setActiveSession(nextSession);
       setMessages(res?.opening_message ? [res.opening_message] : []);
       setRecommendedExpressions(res?.recommended_expressions || []);
+      if (autoSpeak && res?.opening_message?.text) {
+        handleSpeakText(
+          res.opening_message.text,
+          `msg-${res.opening_message.message_id || 'opening'}`,
+          nextGender,
+          nextTone
+        );
+      }
       setVisibleTranslations({});
       setOpenFeedbackIds({});
       setShowExpressions(false);
@@ -326,7 +499,7 @@ export default function EnglishStudyApp({ service }) {
         setSceneIsAiGenerated(false);
       }
     } catch (err) {
-      setErrorMsg(err.response?.data?.detail || '영어 대화를 시작하지 못했습니다.');
+      setErrorMsg(err.response?.data?.detail || `${L.ko} 대화를 시작하지 못했습니다.`);
     } finally {
       setStartingChat(false);
     }
@@ -360,6 +533,12 @@ export default function EnglishStudyApp({ service }) {
         if (res?.assistant_message) next.push(res.assistant_message);
         return next;
       });
+      if (autoSpeak && res?.assistant_message?.text) {
+        handleSpeakText(
+          res.assistant_message.text,
+          `msg-${res.assistant_message.message_id || 'reply'}`
+        );
+      }
       if (Array.isArray(res?.recommended_expressions)) {
         setRecommendedExpressions(res.recommended_expressions);
       }
@@ -407,6 +586,12 @@ export default function EnglishStudyApp({ service }) {
       applyModelInfo(res);
       if (res?.assistant_message) {
         setMessages((prev) => [...prev, res.assistant_message]);
+        if (autoSpeak && res.assistant_message.text) {
+          handleSpeakText(
+            res.assistant_message.text,
+            `msg-${res.assistant_message.message_id || 'special'}`
+          );
+        }
       }
       if (Array.isArray(res?.recommended_expressions)) {
         setRecommendedExpressions(res.recommended_expressions);
@@ -532,8 +717,8 @@ export default function EnglishStudyApp({ service }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3.5">
             <img
-              src="/service-icons/app-11.svg"
-              alt="영어 공부"
+              src={L.icon}
+              alt={L.serviceName}
               className="w-14 h-14 rounded-xl object-cover ring-1 ring-blue-200 shadow-xs shrink-0"
             />
             <div>
@@ -541,10 +726,10 @@ export default function EnglishStudyApp({ service }) {
                 data-testid="english-study-title"
                 className="text-2xl sm:text-3xl font-bold text-slate-900"
               >
-                영어 공부
+                {L.serviceName}
               </h1>
               <p className="text-sm text-slate-600 mt-0.5">
-                장소와 상황을 선택해 실전 영어 대화를 연습하고, 어색한 표현은 자연스러운 영어 예시문으로 바로 교정받으세요.
+                장소와 상황을 선택해 실전 {L.ko} 대화를 연습하고, 어색한 표현은 자연스러운 {L.ko} 예시문으로 바로 교정받으세요.
               </p>
             </div>
           </div>
@@ -588,6 +773,18 @@ export default function EnglishStudyApp({ service }) {
                 </span>
               </span>
             )}
+            {modelInfo.speech_model && (
+              <span
+                data-testid="english-speech-model-badge"
+                className="inline-flex items-center gap-1.5 rounded-full bg-sky-50 border border-sky-200 px-3 py-1 text-sky-800 font-semibold"
+              >
+                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>
+                  Speech: {(modelInfo.speech_provider || 'custom').toUpperCase()} ·{' '}
+                  {modelInfo.speech_model}
+                </span>
+              </span>
+            )}
           </div>
         </div>
 
@@ -601,12 +798,20 @@ export default function EnglishStudyApp({ service }) {
             {noticeMsg}
           </div>
         )}
+        {speechNotice && (
+          <div
+            data-testid="english-speech-notice"
+            className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs sm:text-sm font-medium text-amber-900"
+          >
+            {speechNotice}
+          </div>
+        )}
       </div>
 
       {loadingInit ? (
         <div className="rounded-2xl bg-white border border-slate-200 p-12 text-center text-base text-slate-500">
           <Loader2 className="w-7 h-7 animate-spin mx-auto mb-2.5 text-blue-600" />
-          영어 공부 장소와 상황을 준비하고 있습니다...
+          {L.serviceName} 장소와 상황을 준비하고 있습니다...
         </div>
       ) : mode === 'review' ? (
         /* 최근 7일 랜덤 복습하기 화면 */
@@ -619,7 +824,7 @@ export default function EnglishStudyApp({ service }) {
                   <span>최근 7일 이내 코멘트 표현 · 랜덤 복습</span>
                 </div>
                 <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-                  영어 표현 복습하기
+                  {L.ko} 표현 복습하기
                 </h2>
               </div>
               <button
@@ -648,7 +853,7 @@ export default function EnglishStudyApp({ service }) {
                   최근 7일 이내에 저장된 복습 표현이 아직 없습니다.
                 </p>
                 <p className="text-sm text-slate-600">
-                  영어 대화를 진행하면서 어색한 문장 교정이나 더 자연스러운 추천 표현을 받으면
+                  {L.ko} 대화를 진행하면서 어색한 문장 교정이나 더 자연스러운 추천 표현을 받으면
                   자동으로 저장되어 이곳에서 랜덤으로 복습할 수 있습니다.
                 </p>
               </div>
@@ -725,32 +930,61 @@ export default function EnglishStudyApp({ service }) {
                         <Lightbulb className="w-4 h-4" aria-hidden="true" />
                         <span>
                           {isCorrection
-                            ? '자연스러운 영어 예시문'
+                            ? `자연스러운 ${L.ko} 예시문`
                             : '같은 뜻의 더 자연스러운 표현'}
                         </span>
                       </span>
 
                       <div className="space-y-2.5" data-testid="english-review-expressions">
-                        {(card.recommended_expressions || []).map((expr, eIdx) => (
-                          <div
-                            key={eIdx}
-                            className="rounded-xl bg-white border border-slate-200 px-4 py-3.5 space-y-1 shadow-xs"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
-                                “{expr.en}”
-                              </span>
-                              {expr.nuance && (
-                                <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
-                                  {expr.nuance}
+                        {(card.recommended_expressions || []).map((expr, eIdx) => {
+                          const revSpeakKey = `rev-${card.id}-${eIdx}`;
+                          const isRevSpeaking = speakingKey === revSpeakKey;
+                          const isRevLoading = loadingSpeakKey === revSpeakKey;
+                          return (
+                            <div
+                              key={eIdx}
+                              className="rounded-xl bg-white border border-slate-200 px-4 py-3.5 space-y-1 shadow-xs"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="text-xl sm:text-2xl font-bold text-slate-900 leading-snug">
+                                  “{expr.en}”
                                 </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {expr.nuance && (
+                                    <span className="rounded-full bg-indigo-50 border border-indigo-200 px-2.5 py-0.5 text-xs font-bold text-indigo-700">
+                                      {expr.nuance}
+                                    </span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleSpeakText(
+                                        expr.en,
+                                        revSpeakKey,
+                                        learnerVoiceGender,
+                                        'default'
+                                      )
+                                    }
+                                    data-testid={`english-review-speak-btn-${eIdx}`}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 text-xs font-bold text-sky-800"
+                                  >
+                                    {isRevLoading ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                                    ) : isRevSpeaking ? (
+                                      <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                                    ) : (
+                                      <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                    )}
+                                    <span>{isRevSpeaking ? '정지' : '듣기'}</span>
+                                  </button>
+                                </div>
+                              </div>
+                              {expr.ko && (
+                                <p className="text-sm sm:text-base text-slate-600">{expr.ko}</p>
                               )}
                             </div>
-                            {expr.ko && (
-                              <p className="text-sm sm:text-base text-slate-600">{expr.ko}</p>
-                            )}
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
 
                       {card.explanation_ko && (
@@ -1069,7 +1303,7 @@ export default function EnglishStudyApp({ service }) {
                   ) : (
                     <MessageSquare className="w-5 h-5" aria-hidden="true" />
                   )}
-                  <span>{startingChat ? '대화 준비 중...' : '이 상황으로 영어 대화 시작'}</span>
+                  <span>{startingChat ? '대화 준비 중...' : `이 상황으로 ${L.ko} 대화 시작`}</span>
                 </button>
               </div>
             </div>
@@ -1083,100 +1317,194 @@ export default function EnglishStudyApp({ service }) {
             data-testid="english-scene-banner"
             className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden"
           >
-            {/* 그림 위 헤더: 현재 장소·상황 정보 + 조작 버튼 (그림과 겹치지 않음) */}
-            <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-end justify-between gap-3">
-              <div className="space-y-1.5 min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xl" aria-hidden="true">
-                    {activeSession?.location?.emoji || '🌍'}
-                  </span>
-                  <span
-                    data-testid="english-active-location"
-                    className="rounded-full bg-blue-600 px-3 py-0.5 text-sm font-bold text-white"
-                  >
-                    {activeSession?.location?.name_ko} ({activeSession?.location?.name_en})
-                  </span>
-                  <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-                    상대 역할: {activeSession?.situation?.partner_role}
-                  </span>
-                  <span className="rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
-                    {difficulties.find((d) => d.id === activeSession?.difficulty)?.label_ko ||
-                      activeSession?.difficulty}
-                  </span>
-                  {sceneIsAiGenerated && (
-                    <span
-                      data-testid="english-scene-ai-badge"
-                      className="inline-flex items-center gap-1 rounded-full bg-violet-600 px-3 py-0.5 text-xs font-bold text-white"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>AI 생성 장면</span>
+            {/* 그림 위 헤더: 1행(장소·상황 정보 + 기본 제어) / 2행(음성·장면·특별상황 툴바) */}
+            <div className="border-b border-slate-200 bg-white">
+              <div className="px-5 py-4 flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+                <div className="space-y-1.5 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xl" aria-hidden="true">
+                      {activeSession?.location?.emoji || '🌍'}
                     </span>
+                    <span
+                      data-testid="english-active-location"
+                      className="rounded-full bg-blue-600 px-3 py-0.5 text-sm font-bold text-white"
+                    >
+                      {activeSession?.location?.name_ko} ({activeSession?.location?.name_en})
+                    </span>
+                    <span className="rounded-full bg-slate-100 border border-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+                      상대 역할: {activeSession?.situation?.partner_role}
+                    </span>
+                    <span className="rounded-full bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 text-xs font-semibold text-indigo-800">
+                      {difficulties.find((d) => d.id === activeSession?.difficulty)?.label_ko ||
+                        activeSession?.difficulty}
+                    </span>
+                    {sceneIsAiGenerated && (
+                      <span
+                        data-testid="english-scene-ai-badge"
+                        className="inline-flex items-center gap-1 rounded-full bg-violet-600 px-3 py-0.5 text-xs font-bold text-white"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>AI 생성 장면</span>
+                      </span>
+                    )}
+                  </div>
+                  <h2
+                    data-testid="english-active-situation"
+                    className="text-lg sm:text-xl font-bold text-slate-900 leading-snug"
+                  >
+                    {activeSession?.situation?.title_ko}
+                  </h2>
+                  {activeSession?.situation?.description_ko && (
+                    <p
+                      data-testid="english-active-situation-desc"
+                      className="text-xs sm:text-sm text-slate-600 leading-relaxed"
+                    >
+                      {activeSession.situation.description_ko}
+                    </p>
                   )}
                 </div>
-                <h2
-                  data-testid="english-active-situation"
-                  className="text-lg sm:text-xl font-bold text-slate-900 leading-snug"
-                >
-                  {activeSession?.situation?.title_ko}
-                </h2>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      startConversation(
+                        activeSession?.location,
+                        activeSession?.situation,
+                        activeSession?.difficulty
+                      )
+                    }
+                    disabled={startingChat}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`w-4 h-4 ${startingChat ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>처음부터 다시</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('setup')}
+                    data-testid="english-change-scenario-btn"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-950 px-4 py-2 text-sm font-bold text-white shadow-xs"
+                  >
+                    <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                    <span>장소·상황 변경</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    requestAiSceneImage(activeSession?.location, activeSession?.situation)
-                  }
-                  disabled={generatingScene}
-                  data-testid="english-generate-scene-btn"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 px-3.5 py-2 text-sm font-bold text-violet-800 disabled:opacity-50 transition-colors"
-                >
-                  <Wand2 className="w-4 h-4 text-violet-600" aria-hidden="true" />
-                  <span>{sceneIsAiGenerated ? 'AI 그림 다시 그리기' : 'AI 맞춤 그림 그리기'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    startConversation(
-                      activeSession?.location,
-                      activeSession?.situation,
-                      activeSession?.difficulty
-                    )
-                  }
-                  disabled={startingChat}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3.5 py-2 text-sm font-semibold text-slate-800 disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={`w-4 h-4 ${startingChat ? 'animate-spin' : ''}`}
-                    aria-hidden="true"
-                  />
-                  <span>처음부터 다시</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSpecialConditionDraft(activeSpecialCondition);
-                    setShowSpecialPanel((v) => !v);
-                  }}
-                  data-testid="english-special-condition-btn"
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-bold shadow-xs transition-colors ${
-                    activeSpecialCondition
-                      ? 'bg-amber-500 hover:bg-amber-600 text-white ring-2 ring-amber-200'
-                      : 'border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950'
-                  }`}
-                >
-                  <Zap className="w-4 h-4" aria-hidden="true" />
-                  <span>{activeSpecialCondition ? '특별 상황 변경' : '특별 상황 설정'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('setup')}
-                  data-testid="english-change-scenario-btn"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 hover:bg-slate-950 px-4 py-2 text-sm font-bold text-white shadow-xs"
-                >
-                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                  <span>장소·상황 변경</span>
-                </button>
+              {/* 2행 툴바: 음성(성별·톤·자동읽기) 및 장면·특별상황 */}
+              <div className="px-5 py-2.5 bg-slate-50/80 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVoiceGender((g) => (g === 'male' ? 'female' : 'male'))
+                    }
+                    data-testid="english-voice-gender-toggle"
+                    title={`상대방 ${L.ko} 읽기 목소리 성별 전환 (남성/여성)`}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs sm:text-sm font-bold transition-colors ${
+                      voiceGender === 'male'
+                        ? 'border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-900'
+                        : 'border-pink-200 bg-pink-50 hover:bg-pink-100 text-pink-900'
+                    }`}
+                  >
+                    <span>
+                      {voiceGender === 'male' ? '상대: 남성 목소리' : '상대: 여성 목소리'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLearnerVoiceGender((g) => (g === 'male' ? 'female' : 'male'))
+                    }
+                    data-testid="english-learner-voice-gender-toggle"
+                    title={`대화당사자(내 입력) ${L.ko} 읽기 목소리 성별 전환 (그림 주인공 기준 자동 설정)`}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs sm:text-sm font-bold transition-colors ${
+                      learnerVoiceGender === 'male'
+                        ? 'border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-900'
+                        : 'border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-900'
+                    }`}
+                  >
+                    <span>
+                      {learnerVoiceGender === 'male'
+                        ? '내 목소리: 남성'
+                        : '내 목소리: 여성'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVoiceTone((t) => (t === 'date' ? 'default' : 'date'))
+                    }
+                    data-testid="english-voice-tone-toggle"
+                    title="데이트 등 친밀한 톤과 기본 안내 톤 전환"
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs sm:text-sm font-bold transition-colors ${
+                      voiceTone === 'date'
+                        ? 'border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-800'
+                        : 'border-slate-200 bg-white hover:bg-slate-100 text-slate-700'
+                    }`}
+                  >
+                    <span>{voiceTone === 'date' ? '💕 친밀한 톤' : '기본 톤'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAutoSpeak((v) => {
+                        const next = !v;
+                        if (!next) stopSpeech();
+                        return next;
+                      });
+                    }}
+                    aria-pressed={autoSpeak}
+                    data-testid="english-auto-speak-toggle"
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs sm:text-sm font-bold transition-colors ${
+                      autoSpeak
+                        ? 'bg-sky-600 hover:bg-sky-700 text-white ring-2 ring-sky-200'
+                        : 'border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-900'
+                    }`}
+                  >
+                    {autoSpeak ? (
+                      <Volume2 className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <VolumeX className="w-4 h-4" aria-hidden="true" />
+                    )}
+                    <span>{autoSpeak ? '자동 읽기 ON' : '자동 읽기 OFF'}</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      requestAiSceneImage(activeSession?.location, activeSession?.situation)
+                    }
+                    disabled={generatingScene}
+                    data-testid="english-generate-scene-btn"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 hover:bg-violet-100 px-3 py-1.5 text-xs sm:text-sm font-bold text-violet-800 disabled:opacity-50 transition-colors"
+                  >
+                    <Wand2 className="w-4 h-4 text-violet-600" aria-hidden="true" />
+                    <span>{sceneIsAiGenerated ? 'AI 그림 다시 그리기' : 'AI 맞춤 그림 그리기'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpecialConditionDraft(activeSpecialCondition);
+                      setShowSpecialPanel((v) => !v);
+                    }}
+                    data-testid="english-special-condition-btn"
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs sm:text-sm font-bold shadow-xs transition-colors ${
+                      activeSpecialCondition
+                        ? 'bg-amber-500 hover:bg-amber-600 text-white ring-2 ring-amber-200'
+                        : 'border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950'
+                    }`}
+                  >
+                    <Zap className="w-4 h-4" aria-hidden="true" />
+                    <span>{activeSpecialCondition ? '특별 상황 변경' : '특별 상황 설정'}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1274,7 +1602,7 @@ export default function EnglishStudyApp({ service }) {
 
               <p className="text-xs sm:text-sm text-amber-900">
                 예: 표 매진, 연속 좌석 없음, 품절, 지연, 결제 오류 등 예상치 못한 상황을 대화
-                중간에 넣어 실전 대처 영어를 연습할 수 있습니다.
+                중간에 넣어 실전 대처 {L.ko}를 연습할 수 있습니다.
               </p>
 
               {specialPresets.length > 0 && (
@@ -1382,13 +1710,63 @@ export default function EnglishStudyApp({ service }) {
                       >
                         {!isUser && (
                           <span className="block text-sm font-bold text-blue-700">
-                            {activeSession?.situation?.partner_role || 'English Partner'}
+                            {activeSession?.situation?.partner_role || `${L.nameEn} Partner`}
                           </span>
                         )}
                         <div className="whitespace-pre-wrap">{msg.text}</div>
 
+                        {isUser && (
+                          <div className="pt-2 border-t border-blue-500/40 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSpeakText(
+                                  msg.text,
+                                  `user-msg-${msg.message_id || idx}`,
+                                  learnerVoiceGender,
+                                  'default'
+                                )
+                              }
+                              data-testid={`english-user-speak-btn-${msg.message_id || idx}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-white/30 bg-white/15 px-3 py-1 text-xs sm:text-sm font-bold text-white hover:bg-white/25 transition-colors"
+                            >
+                              {loadingSpeakKey === `user-msg-${msg.message_id || idx}` ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                              ) : speakingKey === `user-msg-${msg.message_id || idx}` ? (
+                                <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                              ) : (
+                                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
+                              <span>
+                                {speakingKey === `user-msg-${msg.message_id || idx}`
+                                  ? '정지'
+                                  : '음성 듣기'}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+
                         {!isUser && (
                           <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleSpeakText(msg.text, `msg-${msg.message_id}`)
+                              }
+                              data-testid={`english-speak-btn-${msg.message_id}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-sm font-bold text-sky-800 hover:bg-sky-100"
+                            >
+                              {loadingSpeakKey === `msg-${msg.message_id}` ? (
+                                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                              ) : speakingKey === `msg-${msg.message_id}` ? (
+                                <Square className="w-4 h-4" aria-hidden="true" />
+                              ) : (
+                                <Volume2 className="w-4 h-4" aria-hidden="true" />
+                              )}
+                              <span>
+                                {speakingKey === `msg-${msg.message_id}` ? '정지' : '음성 듣기'}
+                              </span>
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleToggleTranslate(msg)}
@@ -1441,12 +1819,12 @@ export default function EnglishStudyApp({ service }) {
                             aria-label={
                               fb.is_natural
                                 ? '자연스러운 표현 코멘트 및 추천 표현 보기'
-                                : '교정 설명 및 자연스러운 영어 예시문 보기'
+                                : `교정 설명 및 자연스러운 ${L.ko} 예시문 보기`
                             }
                             title={
                               fb.is_natural
                                 ? '자연스러운 표현 코멘트 및 추천 표현 보기'
-                                : '교정 설명 및 자연스러운 영어 예시문 보기'
+                                : `교정 설명 및 자연스러운 ${L.ko} 예시문 보기`
                             }
                             className={`relative inline-flex items-center justify-center w-10 h-10 rounded-full border shadow-xs transition-all ${
                               fb.is_natural
@@ -1482,7 +1860,7 @@ export default function EnglishStudyApp({ service }) {
                                     className="w-5 h-5 text-emerald-600 shrink-0"
                                     aria-hidden="true"
                                   />
-                                  <span>{fb.praise_ko || '자연스러운 영어 표현이에요!'}</span>
+                                  <span>{fb.praise_ko || `자연스러운 ${L.ko} 표현이에요!`}</span>
                                 </div>
                                 {Array.isArray(fb.alternative_expressions) &&
                                   fb.alternative_expressions.length > 0 && (
@@ -1491,28 +1869,55 @@ export default function EnglishStudyApp({ service }) {
                                         방금 말한 문장의 다른 표현 (같은 뜻)
                                       </span>
                                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                                        {fb.alternative_expressions.map((alt, aIdx) => (
-                                          <div
-                                            key={aIdx}
-                                            className="rounded-xl bg-white border border-emerald-200 px-3.5 py-2 space-y-0.5"
-                                          >
-                                            <div className="flex items-center justify-between gap-2">
-                                              <span className="text-sm sm:text-base font-bold text-slate-900">
-                                                “{alt.en}”
-                                              </span>
-                                              {alt.nuance && (
-                                                <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
-                                                  {alt.nuance}
+                                        {fb.alternative_expressions.map((alt, aIdx) => {
+                                          const altSpeakKey = `alt-${idx}-${aIdx}`;
+                                          return (
+                                            <div
+                                              key={aIdx}
+                                              className="rounded-xl bg-white border border-emerald-200 px-3.5 py-2 space-y-1"
+                                            >
+                                              <div className="flex items-center justify-between gap-2">
+                                                <span className="text-sm sm:text-base font-bold text-slate-900">
+                                                  “{alt.en}”
                                                 </span>
+                                                <div className="flex items-center gap-1.5 shrink-0">
+                                                  {alt.nuance && (
+                                                    <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                                                      {alt.nuance}
+                                                    </span>
+                                                  )}
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleSpeakText(
+                                                        alt.en,
+                                                        altSpeakKey,
+                                                        learnerVoiceGender,
+                                                        'default'
+                                                      )
+                                                    }
+                                                    data-testid={`english-alt-speak-btn-${idx}-${aIdx}`}
+                                                    className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800"
+                                                  >
+                                                    {loadingSpeakKey === altSpeakKey ? (
+                                                      <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                                                    ) : speakingKey === altSpeakKey ? (
+                                                      <Square className="w-3 h-3" aria-hidden="true" />
+                                                    ) : (
+                                                      <Volume2 className="w-3 h-3" aria-hidden="true" />
+                                                    )}
+                                                    <span>{speakingKey === altSpeakKey ? '정지' : '듣기'}</span>
+                                                  </button>
+                                                </div>
+                                              </div>
+                                              {alt.ko && (
+                                                <p className="text-xs sm:text-sm text-slate-600">
+                                                  {alt.ko}
+                                                </p>
                                               )}
                                             </div>
-                                            {alt.ko && (
-                                              <p className="text-xs sm:text-sm text-slate-600">
-                                                {alt.ko}
-                                              </p>
-                                            )}
-                                          </div>
-                                        ))}
+                                          );
+                                        })}
                                       </div>
                                     </div>
                                   )}
@@ -1528,7 +1933,7 @@ export default function EnglishStudyApp({ service }) {
                                       className="w-5 h-5 text-amber-600"
                                       aria-hidden="true"
                                     />
-                                    <span>자연스러운 영어 예시문</span>
+                                    <span>자연스러운 {L.ko} 예시문</span>
                                   </span>
                                   {fb.detected_issue_ko && (
                                     <span className="rounded-full bg-white border border-amber-200 px-3 py-0.5 text-xs font-bold text-amber-800">
@@ -1546,13 +1951,37 @@ export default function EnglishStudyApp({ service }) {
                                           className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white border border-amber-200 px-4 py-2.5 text-[18px] sm:text-[20px] font-semibold text-slate-900"
                                         >
                                           <span>“{ex}”</span>
-                                          <button
-                                            type="button"
-                                            onClick={() => setDraftMessage(ex)}
-                                            className="rounded-lg bg-amber-100 hover:bg-amber-200 px-3 py-1 text-xs sm:text-sm font-bold text-amber-900 shrink-0"
-                                          >
-                                            입력창에 넣기
-                                          </button>
+                                          <div className="flex items-center gap-1.5 shrink-0">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleSpeakText(
+                                                  ex,
+                                                  `ex-${idx}-${eIdx}`,
+                                                  learnerVoiceGender,
+                                                  'default'
+                                                )
+                                              }
+                                              data-testid={`english-example-speak-btn-${idx}-${eIdx}`}
+                                              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 text-xs sm:text-sm font-bold text-sky-800"
+                                            >
+                                              {loadingSpeakKey === `ex-${idx}-${eIdx}` ? (
+                                                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                                              ) : speakingKey === `ex-${idx}-${eIdx}` ? (
+                                                <Square className="w-3.5 h-3.5" aria-hidden="true" />
+                                              ) : (
+                                                <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                              )}
+                                              <span>{speakingKey === `ex-${idx}-${eIdx}` ? '정지' : '듣기'}</span>
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setDraftMessage(ex)}
+                                              className="rounded-lg bg-amber-100 hover:bg-amber-200 px-3 py-1 text-xs sm:text-sm font-bold text-amber-900"
+                                            >
+                                              입력창에 넣기
+                                            </button>
+                                          </div>
                                         </li>
                                       ))}
                                     </ul>
@@ -1595,29 +2024,59 @@ export default function EnglishStudyApp({ service }) {
                     className="grid grid-cols-1 md:grid-cols-2 gap-2.5"
                     data-testid="english-recommended-expressions-panel"
                   >
-                    {recommendedExpressions.map((expr, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setDraftMessage(expr.en)}
-                        data-testid={`english-recommended-expr-${idx}`}
-                        className="text-left rounded-xl border border-indigo-100 bg-indigo-50/45 hover:border-indigo-300 hover:bg-indigo-50 px-4 py-2.5 space-y-1 transition-colors"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-base font-bold text-slate-900 leading-snug">
-                            {expr.en}
-                          </span>
-                          {expr.nuance && (
-                            <span className="shrink-0 rounded-full bg-white border border-indigo-200 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                              {expr.nuance}
-                            </span>
-                          )}
+                    {recommendedExpressions.map((expr, idx) => {
+                      const exprSpeakKey = `rec-expr-${idx}`;
+                      return (
+                        <div
+                          key={idx}
+                          className="flex items-stretch gap-2 rounded-xl border border-indigo-100 bg-indigo-50/45 hover:border-indigo-300 hover:bg-indigo-50 px-3 py-2 transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setDraftMessage(expr.en)}
+                            data-testid={`english-recommended-expr-${idx}`}
+                            className="flex-1 text-left space-y-1 min-w-0"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-base font-bold text-slate-900 leading-snug">
+                                {expr.en}
+                              </span>
+                              {expr.nuance && (
+                                <span className="shrink-0 rounded-full bg-white border border-indigo-200 px-2 py-0.5 text-xs font-bold text-indigo-700">
+                                  {expr.nuance}
+                                </span>
+                              )}
+                            </div>
+                            {expr.ko && (
+                              <p className="text-xs sm:text-sm text-slate-600">{expr.ko}</p>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSpeakText(
+                                expr.en,
+                                exprSpeakKey,
+                                learnerVoiceGender,
+                                'default'
+                              )
+                            }
+                            data-testid={`english-expr-speak-btn-${idx}`}
+                            aria-label="추천 표현 음성 듣기"
+                            title="음성 듣기"
+                            className="inline-flex items-center justify-center rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-2.5 text-xs font-bold text-sky-800 shrink-0"
+                          >
+                            {loadingSpeakKey === exprSpeakKey ? (
+                              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                            ) : speakingKey === exprSpeakKey ? (
+                              <Square className="w-4 h-4" aria-hidden="true" />
+                            ) : (
+                              <Volume2 className="w-4 h-4" aria-hidden="true" />
+                            )}
+                          </button>
                         </div>
-                        {expr.ko && (
-                          <p className="text-xs sm:text-sm text-slate-600">{expr.ko}</p>
-                        )}
-                      </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1660,9 +2119,35 @@ export default function EnglishStudyApp({ service }) {
                       handleSendMessage(e);
                     }
                   }}
-                  placeholder="영어로 자유롭게 말해 보세요! 어색한 문장이면 자연스러운 예시문을 따로 알려드립니다... (Enter 전송)"
+                  placeholder={`${L.ko}로 자유롭게 말해 보세요! 어색한 문장이면 자연스러운 예시문을 따로 알려드립니다... (Enter 전송)`}
                   className="flex-1 rounded-xl border border-slate-300 bg-slate-50 px-4 py-3 text-[20px] sm:text-[22px] text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-200 resize-none"
                 />
+                <button
+                  type="button"
+                  disabled={!draftMessage.trim()}
+                  onClick={() =>
+                    handleSpeakText(
+                      draftMessage,
+                      'draft-preview',
+                      learnerVoiceGender,
+                      'default'
+                    )
+                  }
+                  data-testid="english-draft-speak-btn"
+                  title={`입력한 ${L.ko} 문장 미리 듣기`}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 px-4 py-4 text-sm sm:text-base font-bold text-sky-800 disabled:opacity-45 shrink-0"
+                >
+                  {loadingSpeakKey === 'draft-preview' ? (
+                    <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                  ) : speakingKey === 'draft-preview' ? (
+                    <Square className="w-5 h-5" aria-hidden="true" />
+                  ) : (
+                    <Volume2 className="w-5 h-5" aria-hidden="true" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {speakingKey === 'draft-preview' ? '정지' : '미리 듣기'}
+                  </span>
+                </button>
                 <button
                   type="submit"
                   disabled={sendingMsg || !draftMessage.trim()}

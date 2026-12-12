@@ -43,7 +43,8 @@ test.describe('AI Secretary Chatbot on Login', () => {
     await loginViaUI(page, { username: user.username, password: user.password });
 
     await expect(page.getByTestId('assistant-chatbot')).toBeVisible();
-    await expect(page.getByTestId('assistant-login-status-badge')).toHaveText('첫 방문 환영');
+    await expect(page.getByTestId('assistant-login-status-badge')).toHaveCount(0);
+    await expect(page.getByTestId('assistant-storage-indicator')).toHaveCount(0);
     const greetingEl = page.getByTestId('assistant-greeting-message');
     await expect(greetingEl).toContainText('처음 방문해 주셔서');
     await expect(greetingEl).toContainText('경기도 수원시');
@@ -89,7 +90,7 @@ test.describe('AI Secretary Chatbot on Login', () => {
 
     await loginViaUI(page, { username: user.username, password: user.password });
 
-    await expect(page.getByTestId('assistant-login-status-badge')).toHaveText('5일 만의 재방문');
+    await expect(page.getByTestId('assistant-login-status-badge')).toHaveCount(0);
     const greetingEl = page.getByTestId('assistant-greeting-message');
     await expect(greetingEl).toContainText('5일 만에 다시 찾아주셨네요');
     await expect(greetingEl).toContainText('무엇을 도와 드릴까요?');
@@ -143,7 +144,6 @@ test.describe('AI Secretary Chatbot on Login', () => {
     await page.getByTestId('assistant-chat-input').fill('첫번째 질문입니다');
     await page.getByTestId('assistant-chat-send-btn').click();
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('첫번째 질문입니다');
-    await expect(page.getByTestId('assistant-storage-indicator')).toContainText('3/4');
 
     // Navigate to AI Service 01 (another service) and then return to dashboard
     await page.getByTestId('service-icon-app-01').click();
@@ -168,7 +168,6 @@ test.describe('AI Secretary Chatbot on Login', () => {
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('세번째 질문입니다');
 
     await expect(page.getByTestId('assistant-pruned-notice')).toBeVisible();
-    await expect(page.getByTestId('assistant-storage-indicator')).toContainText('4/4');
     await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('인사 #1');
     await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('첫번째 질문입니다');
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('세번째 질문입니다');
@@ -182,5 +181,15 @@ test.describe('AI Secretary Chatbot on Login', () => {
     await expect(page.getByTestId('assistant-chat-messages')).toContainText('세번째 질문입니다');
     await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('인사 #1');
     expect(greetingCalls).toBe(1);
+
+    // Log out and log back in -> assistant chatbot resets cleanly with fresh greeting
+    await page.getByTestId('logout-btn').click();
+    await expect(page).toHaveURL(/\/login/);
+    await loginViaUI(page, { username: user.username, password: user.password });
+
+    await expect(page.getByTestId('assistant-chat-messages')).toContainText('인사 #2');
+    await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('세번째 질문입니다');
+    await expect(page.getByTestId('assistant-chat-messages')).not.toContainText('인사 #1');
+    expect(greetingCalls).toBe(2);
   });
 });

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg13" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e3a8a"/>
+      <stop offset="55%" stop-color="#4338ca"/>
+      <stop offset="100%" stop-color="#ef4444"/>
+    </linearGradient>
+    <linearGradient id="globe13" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="100%" stop-color="#bae6fd"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="44" fill="url(#bg13)"/>
+  <circle cx="52" cy="54" r="48" fill="#38bdf8" opacity="0.2"/>
+  <circle cx="208" cy="206" r="58" fill="#fde047" opacity="0.16"/>
+
+  <!-- Globe in bottom-center -->
+  <g transform="translate(128, 168)">
+    <circle cx="0" cy="0" r="56" fill="url(#globe13)" stroke="#0369a1" stroke-width="3.5"/>
+    <ellipse cx="0" cy="0" rx="26" ry="56" fill="none" stroke="#0284c7" stroke-width="2.5"/>
+    <line x1="-56" y1="0" x2="56" y2="0" stroke="#0284c7" stroke-width="2.5"/>
+    <path d="M-47 -24 Q0 -14 47 -24" fill="none" stroke="#0284c7" stroke-width="2.5"/>
+    <path d="M-47 24 Q0 14 47 24" fill="none" stroke="#0284c7" stroke-width="2.5"/>
+    <circle cx="0" cy="0" r="56" fill="none" stroke="#1e3a8a" stroke-width="3.5"/>
+  </g>
+
+  <!-- Left Speech Bubble: "Hi!" -->
+  <g transform="translate(30, 34)">
+    <rect x="0" y="0" width="106" height="62" rx="20" fill="#ffffff" stroke="#1e40af" stroke-width="3.5"/>
+    <path d="M28 62 L20 79 L46 62 Z" fill="#ffffff" stroke="#1e40af" stroke-width="3.5" stroke-linejoin="round"/>
+    <text x="53" y="42" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="26" font-weight="800" fill="#1e3a8a">Salut!</text>
+  </g>
+
+  <!-- Right Speech Bubble: "ABC" / natural tip -->
+  <g transform="translate(126, 60)">
+    <rect x="0" y="0" width="102" height="58" rx="20" fill="#fef3c7" stroke="#d97706" stroke-width="3.5"/>
+    <path d="M72 58 L82 74 L56 58 Z" fill="#fef3c7" stroke="#d97706" stroke-width="3.5" stroke-linejoin="round"/>
+    <text x="51" y="38" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="800" fill="#b45309">Merci</text>
+  </g>
+</svg>

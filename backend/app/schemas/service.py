@@ -14,6 +14,10 @@ class AIServiceItem(BaseModel):
     is_active: bool
     default_order: int
     categories: list[str] = Field(default_factory=lambda: ["기타"])
+    my_clicks: int = 0
+    my_duration_seconds: int = 0
+    total_clicks: int = 0
+    total_duration_seconds: int = 0
 
 
 class PersonalRecommendationItem(BaseModel):
@@ -49,5 +53,5 @@ class DashboardResponse(BaseModel):
     global_top3: list[GlobalRecommendationItem]
     all_services: list[AIServiceItem]
     category_order: list[str] = Field(
-        default_factory=lambda: ["그림", "게임", "주식", "일상생활", "기타"]
+        default_factory=lambda: ["그림", "게임", "주식", "일상생활", "역량강화"]
     )

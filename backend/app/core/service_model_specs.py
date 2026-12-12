@@ -188,6 +188,87 @@ SERVICE_MODEL_SPECS: list[dict[str, Any]] = [
                 "kind": "image",
                 "description": "사용자 지정 장소 및 상황 맞춤 대화 배경 그림을 생성합니다. 기본값은 그림일기와 동일하며 개별 변경할 수 있습니다.",
             },
+            {
+                "slot_key": "speech",
+                "label": "영어 발음 · 음성 읽기 (Speech / TTS) 모델",
+                "kind": "speech",
+                "description": "상대방 영어 문장·예시문·추천 표현을 음성으로 읽어줍니다. OpenAI 사용 시 OpenAI 기본 TTS 모델, 사용자 설정(Custom) 사용 시 cosyvoice3-0.5b가 기본 적용됩니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-13",
+        "service_name": "프랑스어 공부",
+        "description": "장소·상황별 실전 프랑스어 회화 모델과 사용자 지정 장소·상황 그림 생성 모델, 프랑스어 음성 읽기 모델을 각각 설정할 수 있습니다 (장소·상황·그림은 영어 공부와 동일).",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "프랑스어 회화 · 상황 생성 · 문장 교정 모델",
+                "kind": "text",
+                "description": "실전 프랑스어 롤플레이 대화, AI 상황 추천, 부자연스러운 프랑스어 문장 교정, 추천 표현 제안 및 번역에 사용됩니다.",
+            },
+            {
+                "slot_key": "image",
+                "label": "장소·상황 장면 그림 생성 모델",
+                "kind": "image",
+                "description": "사용자 지정 장소 및 상황 맞춤 대화 배경 그림을 생성합니다. 기본값은 그림일기와 동일하며 개별 변경할 수 있습니다.",
+            },
+            {
+                "slot_key": "speech",
+                "label": "프랑스어 발음 · 음성 읽기 (Speech / TTS) 모델",
+                "kind": "speech",
+                "description": "상대방 프랑스어 문장·예시문·추천 표현을 음성으로 읽어줍니다. OpenAI 사용 시 OpenAI 기본 TTS 모델, 사용자 설정(Custom) 사용 시 cosyvoice3-0.5b가 기본 적용됩니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-14",
+        "service_name": "일본어 공부",
+        "description": "장소·상황별 실전 일본어 회화 모델과 사용자 지정 장소·상황 그림 생성 모델, 일본어 음성 읽기 모델을 각각 설정할 수 있습니다 (장소·상황·그림은 영어 공부와 동일).",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "일본어 회화 · 상황 생성 · 문장 교정 모델",
+                "kind": "text",
+                "description": "실전 일본어 롤플레이 대화, AI 상황 추천, 부자연스러운 일본어 문장 교정, 추천 표현 제안 및 번역에 사용됩니다.",
+            },
+            {
+                "slot_key": "image",
+                "label": "장소·상황 장면 그림 생성 모델",
+                "kind": "image",
+                "description": "사용자 지정 장소 및 상황 맞춤 대화 배경 그림을 생성합니다. 기본값은 그림일기와 동일하며 개별 변경할 수 있습니다.",
+            },
+            {
+                "slot_key": "speech",
+                "label": "일본어 발음 · 음성 읽기 (Speech / TTS) 모델",
+                "kind": "speech",
+                "description": "상대방 일본어 문장·예시문·추천 표현을 음성으로 읽어줍니다. OpenAI 사용 시 OpenAI 기본 TTS 모델, 사용자 설정(Custom) 사용 시 cosyvoice3-0.5b가 기본 적용됩니다.",
+            },
+        ],
+    },
+    {
+        "service_key": "app-15",
+        "service_name": "스페인어 공부",
+        "description": "장소·상황별 실전 스페인어 회화 모델과 사용자 지정 장소·상황 그림 생성 모델, 스페인어 음성 읽기 모델을 각각 설정할 수 있습니다 (장소·상황·그림은 영어 공부와 동일).",
+        "slots": [
+            {
+                "slot_key": "text",
+                "label": "스페인어 회화 · 상황 생성 · 문장 교정 모델",
+                "kind": "text",
+                "description": "실전 스페인어 롤플레이 대화, AI 상황 추천, 부자연스러운 스페인어 문장 교정, 추천 표현 제안 및 번역에 사용됩니다.",
+            },
+            {
+                "slot_key": "image",
+                "label": "장소·상황 장면 그림 생성 모델",
+                "kind": "image",
+                "description": "사용자 지정 장소 및 상황 맞춤 대화 배경 그림을 생성합니다. 기본값은 그림일기와 동일하며 개별 변경할 수 있습니다.",
+            },
+            {
+                "slot_key": "speech",
+                "label": "스페인어 발음 · 음성 읽기 (Speech / TTS) 모델",
+                "kind": "speech",
+                "description": "상대방 스페인어 문장·예시문·추천 표현을 음성으로 읽어줍니다. OpenAI 사용 시 OpenAI 기본 TTS 모델, 사용자 설정(Custom) 사용 시 cosyvoice3-0.5b가 기본 적용됩니다.",
+            },
         ],
     },
     {
@@ -355,6 +436,17 @@ def resolve_default_slot_model(
         if settings.OPENAI_VISION_MODEL.strip():
             return settings.OPENAI_VISION_MODEL.strip()
         return (global_model or "").strip() or resolve_openai_service_default(service_key, "vision")
+
+    if slot_key == "speech":
+        if prov == "custom":
+            return settings.CUSTOM_AI_SPEECH_MODEL.strip() or "cosyvoice3-0.5b"
+        if prov == "nvidia":
+            return (
+                settings.NVIDIA_SPEECH_MODEL.strip()
+                or settings.CUSTOM_AI_SPEECH_MODEL.strip()
+                or "cosyvoice3-0.5b"
+            )
+        return settings.OPENAI_SPEECH_MODEL.strip() or "gpt-4o-mini-tts"
 
     # Text slot
     if prov == "custom":

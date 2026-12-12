@@ -1,7 +1,10 @@
 import base64
 import hashlib
+import io
 import math
 import re
+import struct
+import wave
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -159,6 +162,48 @@ def _build_storyboard_svg_data_uri(
 </svg>"""
     encoded = base64.b64encode(svg.encode("utf-8")).decode("ascii")
     return f"data:image/svg+xml;base64,{encoded}"
+
+
+def _build_mock_wav_data_uri(text: str = "") -> str:
+    """Create a tiny valid WAV audio chime data URI for mock/test TTS responses."""
+    sample_rate = 16000
+    duration_sec = 0.28
+    num_samples = int(sample_rate * duration_sec)
+    freq = 523.25 if len(text or "") % 2 == 0 else 587.33
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        frames = bytearray()
+        for i in range(num_samples):
+            env = math.sin(math.pi * i / max(1, num_samples - 1))
+            val = int(6000 * env * math.sin(2.0 * math.pi * freq * i / sample_rate))
+            frames.extend(struct.pack("<h", val))
+        wf.writeframes(bytes(frames))
+    encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:audio/wav;base64,{encoded}"
+
+
+def _detect_audio_mime(raw_bytes: bytes, fallback_format: str = "mp3") -> str:
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WAVE":
+        return "audio/wav"
+    if raw_bytes[:4] == b"OggS":
+        return "audio/ogg"
+    if raw_bytes[:4] == b"fLaC":
+        return "audio/flac"
+    if raw_bytes[:3] == b"ID3" or (len(raw_bytes) >= 2 and raw_bytes[0] == 0xFF and (raw_bytes[1] & 0xE0) == 0xE0):
+        return "audio/mpeg"
+    fmt = (fallback_format or "mp3").lower().strip()
+    if fmt == "wav":
+        return "audio/wav"
+    if fmt == "opus":
+        return "audio/opus"
+    if fmt == "aac":
+        return "audio/aac"
+    if fmt == "flac":
+        return "audio/flac"
+    return "audio/mpeg"
 
 
 @dataclass(frozen=True)
@@ -360,6 +405,36 @@ class OpenAIClientWrapper:
                 global_model=None,
             )
 
+        # 5) Speech / TTS slot (generate_speech)
+        speech_ov = slot_overrides.get("speech") or {}
+        speech_prov_raw = (speech_ov.get("provider") or global_provider).lower()
+        speech_custom_url = speech_ov.get("custom_base_url") or global_custom_url
+        if speech_prov_raw == self._provider and speech_custom_url == text_custom_url:
+            self._speech_provider = self._provider
+            self._speech_base_url = self._base_url
+            self._speech_client = self._client
+        else:
+            (
+                self._speech_provider,
+                self._speech_base_url,
+                _,
+                _,
+                self._speech_client,
+            ) = self._resolve_provider_connection(speech_prov_raw, speech_custom_url)
+
+        explicit_speech_model = (speech_ov.get("model") or "").strip()
+        if explicit_speech_model:
+            self._speech_model = explicit_speech_model
+        else:
+            from app.core.service_model_specs import resolve_default_slot_model
+
+            self._speech_model = resolve_default_slot_model(
+                service_key=self._service_key,
+                slot_key="speech",
+                provider=self._speech_provider,
+                global_model=None,
+            )
+
     @property
     def provider(self) -> str:
         return self._provider
@@ -391,6 +466,182 @@ class OpenAIClientWrapper:
     @property
     def embedding_model(self) -> str:
         return self._embedding_model
+
+    @property
+    def speech_provider(self) -> str:
+        return self._speech_provider
+
+    @property
+    def speech_model(self) -> str:
+        return self._speech_model
+
+    @property
+    def speech_base_url(self) -> Optional[str]:
+        return self._speech_base_url
+
+    async def generate_speech(
+        self,
+        text: str,
+        model: Optional[str] = None,
+        voice: Optional[str] = None,
+        gender: Optional[str] = None,
+        tone: Optional[str] = None,
+        response_format: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Synthesize spoken audio using the configured Speech/TTS slot.
+
+        - openai -> OPENAI_SPEECH_MODEL (gpt-4o-mini-tts)
+        - custom -> CUSTOM_AI_SPEECH_MODEL (cosyvoice3-0.5b)
+        - gender: 'male' selects male voice, otherwise female voice
+        - tone: 'date' selects a warmer, more intimate voice/pacing/instructions
+        - response_format: defaults to mp3 for OpenAI and CUSTOM_AI_SPEECH_FORMAT (wav) for
+          custom/NVIDIA endpoints, which often reject mp3 and would otherwise need a retry call
+        """
+        settings = get_settings()
+        cleaned = re.sub(r"\s+", " ", (text or "").strip())[:1500]
+        if not cleaned:
+            raise ValueError("읽어줄 영어 문장이 비어 있습니다.")
+
+        target_model = (model or self._speech_model).strip() or "cosyvoice3-0.5b"
+        speech_prov = self._speech_provider
+        if not response_format:
+            response_format = (
+                "mp3"
+                if speech_prov == "openai"
+                else (settings.CUSTOM_AI_SPEECH_FORMAT.strip().lower() or "wav")
+            )
+        norm_gender = "male" if str(gender or "").strip().lower() == "male" else "female"
+        norm_tone = "date" if str(tone or "").strip().lower() in ("date", "intimate", "warm") else "default"
+        is_date_tone = norm_tone == "date"
+
+        if voice and str(voice).strip():
+            target_voice = str(voice).strip()
+        elif speech_prov == "openai":
+            if is_date_tone:
+                target_voice = (
+                    settings.OPENAI_SPEECH_VOICE_DATE_MALE.strip()
+                    if norm_gender == "male"
+                    else settings.OPENAI_SPEECH_VOICE_DATE_FEMALE.strip()
+                ) or ("echo" if norm_gender == "male" else "shimmer")
+            else:
+                target_voice = (
+                    settings.OPENAI_SPEECH_VOICE_MALE.strip()
+                    if norm_gender == "male"
+                    else settings.OPENAI_SPEECH_VOICE_FEMALE.strip()
+                ) or ("onyx" if norm_gender == "male" else "nova")
+        else:
+            if is_date_tone:
+                target_voice = (
+                    settings.CUSTOM_AI_SPEECH_VOICE_DATE_MALE.strip()
+                    if norm_gender == "male"
+                    else settings.CUSTOM_AI_SPEECH_VOICE_DATE_FEMALE.strip()
+                ) or ("echo" if norm_gender == "male" else "shimmer")
+            else:
+                target_voice = (
+                    settings.CUSTOM_AI_SPEECH_VOICE_MALE.strip()
+                    if norm_gender == "male"
+                    else (
+                        settings.CUSTOM_AI_SPEECH_VOICE_FEMALE.strip()
+                        or settings.CUSTOM_AI_SPEECH_VOICE.strip()
+                    )
+                ) or ("onyx" if norm_gender == "male" else "nova")
+
+        if self._mock_mode:
+            return {
+                "audio_url": _build_mock_wav_data_uri(cleaned),
+                "mime_type": "audio/wav",
+                "speech_provider": speech_prov,
+                "speech_model": target_model,
+                "voice": target_voice,
+                "gender": norm_gender,
+                "tone": norm_tone,
+                "base_url": self._speech_base_url,
+                "is_mock": True,
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+
+        if self._speech_client is None:
+            return {
+                "audio_url": None,
+                "mime_type": None,
+                "speech_provider": speech_prov,
+                "speech_model": target_model,
+                "voice": target_voice,
+                "gender": norm_gender,
+                "tone": norm_tone,
+                "base_url": self._speech_base_url,
+                "is_mock": False,
+                "is_fallback": True,
+                "fallback_notice": (
+                    f"선택한 음성 공급자({speech_prov.upper()})의 API Key가 설정되지 않아 브라우저 기본 음성으로 재생합니다."
+                ),
+            }
+
+        try:
+            speech_kwargs: dict[str, Any] = {
+                "model": target_model,
+                "voice": target_voice,
+                "input": cleaned,
+                "response_format": response_format,
+            }
+            if is_date_tone:
+                speech_kwargs["speed"] = 0.95
+                if speech_prov == "openai" and "gpt-4o" in target_model.lower():
+                    speech_kwargs["instructions"] = (
+                        "Speak in a warm, affectionate, relaxed, and friendly conversational tone "
+                        "like a close romantic partner on a pleasant date."
+                    )
+
+            try:
+                response = await self._speech_client.audio.speech.create(**speech_kwargs)
+            except Exception:
+                # Fallback if custom/legacy TTS endpoint rejects instructions, speed, or response_format
+                response = await self._speech_client.audio.speech.create(
+                    model=target_model,
+                    voice=target_voice,
+                    input=cleaned,
+                )
+
+            raw_bytes = getattr(response, "content", None)
+            if not raw_bytes and hasattr(response, "aread"):
+                raw_bytes = await response.aread()
+            if not raw_bytes and hasattr(response, "read"):
+                raw_bytes = response.read()
+            if not raw_bytes:
+                raise RuntimeError("음성 생성 응답에 오디오 데이터가 없습니다.")
+
+            mime_type = _detect_audio_mime(raw_bytes, fallback_format=response_format)
+            encoded = base64.b64encode(raw_bytes).decode("ascii")
+            return {
+                "audio_url": f"data:{mime_type};base64,{encoded}",
+                "mime_type": mime_type,
+                "speech_provider": speech_prov,
+                "speech_model": target_model,
+                "voice": target_voice,
+                "gender": norm_gender,
+                "tone": norm_tone,
+                "base_url": self._speech_base_url,
+                "is_mock": False,
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+        except Exception as exc:
+            return {
+                "audio_url": None,
+                "mime_type": None,
+                "speech_provider": speech_prov,
+                "speech_model": target_model,
+                "voice": target_voice,
+                "gender": norm_gender,
+                "tone": norm_tone,
+                "base_url": self._speech_base_url,
+                "is_mock": False,
+                "is_fallback": True,
+                "fallback_notice": (
+                    f"음성 모델({speech_prov.upper()} · {target_model}) 호출 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}"
+                ),
+            }
 
     async def create_embeddings(
         self,

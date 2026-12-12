@@ -16,6 +16,7 @@ class ProviderCatalogItem(BaseModel):
     image_model: str = ""
     embedding_model: str = ""
     vision_model: str = ""
+    speech_model: str = ""
     models: list[str]
     allows_custom_base_url: bool
 
@@ -49,7 +50,7 @@ class ServiceSlotOverride(BaseModel):
 class ServiceSlotSpecItem(BaseModel):
     slot_key: str
     label: str
-    kind: Literal["text", "image", "vision", "embedding"]
+    kind: Literal["text", "image", "vision", "embedding", "speech"]
     description: str
     effective_provider: ProviderType
     effective_model: str

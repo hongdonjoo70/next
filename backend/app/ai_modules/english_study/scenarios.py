@@ -21,6 +21,7 @@ ENGLISH_STUDY_LOCATIONS: list[dict[str, Any]] = [
                 "title_ko": "입국 심사 답변하기",
                 "title_en": "Answering immigration officer questions about trip purpose and stay",
                 "partner_role": "Immigration Officer",
+                "partner_gender": "male",
                 "description_ko": "입국 심사관이 여행 목적, 체류 기간, 숙소 위치 등을 질문하는 상황입니다.",
             },
             {
@@ -28,6 +29,7 @@ ENGLISH_STUDY_LOCATIONS: list[dict[str, Any]] = [
                 "title_ko": "항공편 지연·재예약",
                 "title_en": "Asking for rebooking and a meal voucher due to a flight delay",
                 "partner_role": "Airline Gate Agent",
+                "learner_gender": "female",
                 "description_ko": "탑승 게이트에서 지연 안내를 듣고 다음 연결편과 보상 바우처를 문의합니다.",
             },
             {
@@ -42,6 +44,7 @@ ENGLISH_STUDY_LOCATIONS: list[dict[str, Any]] = [
                 "title_ko": "면세점 쇼핑·포장",
                 "title_en": "Shopping at duty-free and asking about liquid sealing and discounts",
                 "partner_role": "Duty-Free Shop Assistant",
+                "learner_gender": "female",
                 "description_ko": "면세점에서 선물을 고르며 면세 한도와 환승 시 액체류 보안 포장을 문의합니다.",
             },
             {
