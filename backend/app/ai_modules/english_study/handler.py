@@ -482,11 +482,13 @@ def _is_new_scene_situation(situation: Optional[dict[str, Any]]) -> bool:
 
 # Art direction matching the curated scene pictures in /english-scenes (warm semi-realistic webtoon style)
 SCENE_ART_STYLE = (
-    "Semi-realistic hand-drawn digital illustration in a warm Korean webtoon style: clean confident line art, "
+    "Semi-realistic hand-drawn digital illustration in a warm modern webtoon style: clean confident line art, "
     "soft painterly cel shading, warm natural golden lighting, gentle film-like color grading, "
     "richly detailed realistic background. Friendly expressive characters with natural proportions, "
     "medium shot with both characters clearly visible and smiling while talking face to face, "
-    "cinematic 16:9 landscape composition. No text, no captions, no speech bubbles, no watermark, no logos."
+    "cinematic 16:9 landscape composition. Absolutely no written text of any language anywhere: "
+    "signs, menus, posters and screens are blank or show only simple shapes. "
+    "No captions, no speech bubbles, no watermark, no logos."
 )
 SCENE_DISPLAY_ASPECT: tuple[int, int] = (16, 9)
 

@@ -164,7 +164,8 @@ def test_new_scene_situations_are_auto_drawn_in_curated_art_style(client, slug):
             headers=headers,
         ).json()["result"]
         assert img["image_url"]
-        assert "Korean webtoon style" in img["image_prompt"]
+        assert "webtoon style" in img["image_prompt"]
+        assert "no written text of any language" in img["image_prompt"]
         assert "16:9" in img["image_prompt"]
         assert sit["title_en"] in img["image_prompt"]
 
