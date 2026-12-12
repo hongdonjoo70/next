@@ -28,10 +28,10 @@ def test_ai_app_exception_isolation(client):
         r1 = client.post("/api/ai-apps/app-01/run", headers=headers, json={"prompt": "hi"})
         assert r1.status_code == 502
 
-        # Other service app-02 remains 100% healthy
+        # Other service app-02 (그림·명화 해설 도슨트) remains 100% healthy
         r2 = client.post("/api/ai-apps/app-02/run", headers=headers, json={"prompt": "hi"})
         assert r2.status_code == 200
-        assert r2.json()["status"] == "placeholder"
+        assert r2.json()["status"] == "ok"
     finally:
         if prev_handler is None:
             SERVICE_HANDLERS.pop("app-01", None)

@@ -16,6 +16,15 @@ os.environ["ADMIN_NAME"] = "테스트관리자"
 os.environ["ADMIN_EMAIL"] = "admin@test.local"
 os.environ["ADMIN_PASSWORD"] = "PytestAdmin!123"
 
+# Keep tests independent of the developer's real backend/.env: values tuned there for
+# production (model names, news count, real API keys) must not change test expectations.
+from app.core.config import Settings as _Settings  # noqa: E402
+
+for _name in ("OPENAI_DEFAULT_MODEL", "OPENAI_IMAGE_MODEL", "RSS_NEWS_LIMIT"):
+    os.environ[_name] = str(_Settings.model_fields[_name].default)
+# Never use a real NVIDIA key in tests (tests that need one set a fake key themselves)
+os.environ["NVIDIA_API_KEY"] = ""
+
 from app.core.config import get_settings  # noqa: E402
 from app.db.database import Base, SessionLocal, engine  # noqa: E402
 from app.db.seed import seed_initial_data  # noqa: E402

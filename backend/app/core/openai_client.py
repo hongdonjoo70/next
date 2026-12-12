@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from html import escape as html_escape
 from typing import Any, Optional
 
+import httpx
 from openai import AsyncOpenAI
 
 from app.core.config import get_settings
@@ -183,6 +184,26 @@ def _build_mock_wav_data_uri(text: str = "") -> str:
         wf.writeframes(bytes(frames))
     encoded = base64.b64encode(buf.getvalue()).decode("ascii")
     return f"data:audio/wav;base64,{encoded}"
+
+
+# study language -> (Riva language code, female voice, male voice)
+MAGPIE_VOICES: dict[str, tuple[str, str, str]] = {
+    "en": ("en-US", "Magpie-Multilingual.EN-US.Mia", "Magpie-Multilingual.EN-US.Leo"),
+    "fr": ("fr-FR", "Magpie-Multilingual.FR-FR.Mia", "Magpie-Multilingual.FR-FR.Leo"),
+    "ja": ("ja-JP", "Magpie-Multilingual.JA-JP.Siwei", "Magpie-Multilingual.JA-JP.HouZhen"),
+    "es": ("es-US", "Magpie-Multilingual.ES-US.Mia", "Magpie-Multilingual.ES-US.Leo"),
+}
+
+
+def _wrap_pcm16_as_wav(pcm: bytes, sample_rate: int, channels: int = 1) -> bytes:
+    """Wrap raw 16-bit little-endian PCM (Riva LINEAR_PCM) in a WAV container for browser playback."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm[: len(pcm) - (len(pcm) % 2)])
+    return buf.getvalue()
 
 
 def _detect_audio_mime(raw_bytes: bytes, fallback_format: str = "mp3") -> str:
@@ -407,7 +428,11 @@ class OpenAIClientWrapper:
 
         # 5) Speech / TTS slot (generate_speech)
         speech_ov = slot_overrides.get("speech") or {}
-        speech_prov_raw = (speech_ov.get("provider") or global_provider).lower()
+        from app.core.service_model_specs import resolve_default_slot_provider
+
+        # Language-study apps speak through NVIDIA Magpie TTS unless the user picked a speech provider
+        default_speech_prov = resolve_default_slot_provider(self._service_key, "speech", global_provider)
+        speech_prov_raw = (speech_ov.get("provider") or default_speech_prov).lower()
         speech_custom_url = speech_ov.get("custom_base_url") or global_custom_url
         if speech_prov_raw == self._provider and speech_custom_url == text_custom_url:
             self._speech_provider = self._provider
@@ -487,6 +512,7 @@ class OpenAIClientWrapper:
         gender: Optional[str] = None,
         tone: Optional[str] = None,
         response_format: Optional[str] = None,
+        language: Optional[str] = None,
     ) -> dict[str, Any]:
         """Synthesize spoken audio using the configured Speech/TTS slot.
 
@@ -494,6 +520,7 @@ class OpenAIClientWrapper:
         - custom -> CUSTOM_AI_SPEECH_MODEL (cosyvoice3-0.5b)
         - gender: 'male' selects male voice, otherwise female voice
         - tone: 'date' selects a warmer, more intimate voice/pacing/instructions
+        - language: study language code (en/fr/ja/es) used to pick the NVIDIA Magpie voice
         - response_format: defaults to mp3 for OpenAI and CUSTOM_AI_SPEECH_FORMAT (wav) for
           custom/NVIDIA endpoints, which often reject mp3 and would otherwise need a retry call
         """
@@ -578,6 +605,11 @@ class OpenAIClientWrapper:
                 ),
             }
 
+        if speech_prov == "nvidia":
+            return await self._synthesize_magpie(
+                cleaned, language=language, gender=norm_gender, tone=norm_tone, voice=voice
+            )
+
         try:
             speech_kwargs: dict[str, Any] = {
                 "model": target_model,
@@ -640,6 +672,75 @@ class OpenAIClientWrapper:
                 "is_fallback": True,
                 "fallback_notice": (
                     f"음성 모델({speech_prov.upper()} · {target_model}) 호출 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}"
+                ),
+            }
+
+    async def _synthesize_magpie(
+        self,
+        text: str,
+        language: Optional[str],
+        gender: str,
+        tone: str,
+        voice: Optional[str] = None,
+    ) -> dict[str, Any]:
+        """Synthesize speech via NVIDIA Magpie TTS (NVCF Riva HTTP /v1/audio/synthesize)."""
+        settings = get_settings()
+        lang_code, female_voice, male_voice = MAGPIE_VOICES.get(
+            (language or "en").strip().lower(), MAGPIE_VOICES["en"]
+        )
+        target_voice = (
+            str(voice).strip()
+            if voice and str(voice).strip().startswith("Magpie")
+            else (male_voice if gender == "male" else female_voice)
+        )
+        sample_rate = int(settings.NVIDIA_TTS_SAMPLE_RATE_HZ or 44100)
+        url = settings.NVIDIA_TTS_URL.strip()
+        base_info = {
+            "speech_provider": "nvidia",
+            "speech_model": self._speech_model,
+            "voice": target_voice,
+            "language": lang_code,
+            "gender": gender,
+            "tone": tone,
+            "base_url": url,
+            "is_mock": False,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=60) as http:
+                resp = await http.post(
+                    url,
+                    headers={"Authorization": f"Bearer {settings.NVIDIA_API_KEY.strip()}"},
+                    files={
+                        "text": (None, text),
+                        "language": (None, lang_code),
+                        "voice": (None, target_voice),
+                        "encoding": (None, "LINEAR_PCM"),
+                        "sample_rate_hz": (None, str(sample_rate)),
+                    },
+                )
+            if resp.status_code != 200:
+                raise RuntimeError(f"HTTP {resp.status_code}: {resp.text[:120]}")
+            raw_bytes = resp.content
+            if not raw_bytes:
+                raise RuntimeError("음성 생성 응답에 오디오 데이터가 없습니다.")
+            if raw_bytes[:4] != b"RIFF":
+                raw_bytes = _wrap_pcm16_as_wav(raw_bytes, sample_rate)
+            encoded = base64.b64encode(raw_bytes).decode("ascii")
+            return {
+                **base_info,
+                "audio_url": f"data:audio/wav;base64,{encoded}",
+                "mime_type": "audio/wav",
+                "is_fallback": False,
+                "fallback_notice": None,
+            }
+        except Exception as exc:
+            return {
+                **base_info,
+                "audio_url": None,
+                "mime_type": None,
+                "is_fallback": True,
+                "fallback_notice": (
+                    f"음성 모델(NVIDIA · Magpie TTS) 호출 실패로 브라우저 기본 음성으로 재생합니다: {str(exc)[:160]}"
                 ),
             }
 

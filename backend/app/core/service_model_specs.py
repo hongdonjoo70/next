@@ -404,6 +404,26 @@ def resolve_openai_service_default(service_key: Optional[str], slot_key: str) ->
     )
 
 
+# Language-study apps (English/French/Japanese/Spanish) speak through NVIDIA Magpie TTS by default
+MAGPIE_DEFAULT_SPEECH_SERVICES: set[str] = {"app-11", "app-13", "app-14", "app-15"}
+
+
+def resolve_default_slot_provider(
+    service_key: Optional[str],
+    slot_key: str,
+    global_provider: str,
+) -> str:
+    """Provider used for a slot when the user did not pick one explicitly."""
+    settings = get_settings()
+    if (
+        slot_key == "speech"
+        and service_key in MAGPIE_DEFAULT_SPEECH_SERVICES
+        and settings.is_key_configured(settings.NVIDIA_API_KEY)
+    ):
+        return "nvidia"
+    return (global_provider or "openai").lower()
+
+
 def resolve_default_slot_model(
     service_key: Optional[str],
     slot_key: str,
@@ -441,11 +461,7 @@ def resolve_default_slot_model(
         if prov == "custom":
             return settings.CUSTOM_AI_SPEECH_MODEL.strip() or "cosyvoice3-0.5b"
         if prov == "nvidia":
-            return (
-                settings.NVIDIA_SPEECH_MODEL.strip()
-                or settings.CUSTOM_AI_SPEECH_MODEL.strip()
-                or "cosyvoice3-0.5b"
-            )
+            return settings.NVIDIA_SPEECH_MODEL.strip() or "magpie-tts-multilingual"
         return settings.OPENAI_SPEECH_MODEL.strip() or "gpt-4o-mini-tts"
 
     # Text slot

@@ -9,6 +9,7 @@ from app.core.service_model_specs import (
     SERVICE_MODEL_SPECS,
     parse_service_models_json,
     resolve_default_slot_model,
+    resolve_default_slot_provider,
     sanitize_service_models,
 )
 from app.db.database import get_db
@@ -48,7 +49,9 @@ def _build_service_specs(
         for slot in svc["slots"]:
             slot_key = slot["slot_key"]
             ov_dict = svc_overrides.get(slot_key)
-            eff_provider = (ov_dict or {}).get("provider") or global_provider
+            eff_provider = (ov_dict or {}).get("provider") or resolve_default_slot_provider(
+                svc_key, slot_key, global_provider
+            )
             explicit_model = (ov_dict or {}).get("model")
             if explicit_model:
                 eff_model = explicit_model

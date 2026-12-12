@@ -1797,6 +1797,7 @@ async def _run_language_study_impl(payload: dict[str, Any], user_id: int) -> dic
             voice=voice,
             gender=gender,
             tone=tone,
+            language=lang,
         )
         return {
             "action": "speak",

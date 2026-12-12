@@ -55,3 +55,6 @@ playwright/.cache/
 Thumbs.db
 .vscode/
 .idea/
+
+# Temporary TTS test output (e.g. NVIDIA Magpie curl test)
+audio.wav

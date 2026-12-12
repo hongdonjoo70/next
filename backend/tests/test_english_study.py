@@ -584,6 +584,12 @@ def test_default_partner_role_is_location_resident_or_staff(client):
 
 
 def test_english_study_speech_follows_openai_default_and_custom_cosyvoice(client, monkeypatch):
+    # Without an NVIDIA key the speech slot follows the global provider (OpenAI / Custom TTS).
+    # NVIDIA Magpie TTS behaviour is covered in tests/test_speech_format.py.
+    from app.core.config import get_settings as _get_settings
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
+    _get_settings.cache_clear()
     headers = _register_and_login(client, "speech_user")
 
     # 1. Default provider is openai -> speech slot uses OpenAI's default TTS model (gpt-4o-mini-tts)
@@ -776,6 +782,12 @@ def test_english_study_gender_voice_selection_for_immigration_and_default(client
 
 
 def test_english_study_date_scenario_uses_warm_intimate_voice_and_tone(client, monkeypatch):
+    # Without an NVIDIA key the speech slot follows the global provider (OpenAI / Custom TTS).
+    # NVIDIA Magpie TTS behaviour is covered in tests/test_speech_format.py.
+    from app.core.config import get_settings as _get_settings
+
+    monkeypatch.setenv("NVIDIA_API_KEY", "")
+    _get_settings.cache_clear()
     headers = _register_and_login(client, "date_voice_user")
 
     init_res = client.post(

@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     NVIDIA_EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-8b"
     NVIDIA_VISION_MODEL: str = "qwen3-v1-32b"
     NVIDIA_SPEECH_MODEL: str = ""
+    # NVIDIA Magpie TTS (NVCF Riva HTTP endpoint) used for language-study speech
+    NVIDIA_TTS_URL: str = (
+        "https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/synthesize"
+    )
+    NVIDIA_TTS_SAMPLE_RATE_HZ: int = 44100
 
     # Custom user-configured OpenAI-compatible API (API key read strictly from .env)
     CUSTOM_AI_API_KEY: str = ""
@@ -173,7 +178,7 @@ class Settings(BaseSettings):
                 "image_model": self.NVIDIA_IMAGE_MODEL.strip() or "Qwen-Image",
                 "embedding_model": self.NVIDIA_EMBEDDING_MODEL.strip() or "nvidia/nemotron-3.5-embed-8b",
                 "vision_model": self.NVIDIA_VISION_MODEL.strip() or "qwen3-v1-32b",
-                "speech_model": self.NVIDIA_SPEECH_MODEL.strip() or self.CUSTOM_AI_SPEECH_MODEL.strip() or "cosyvoice3-0.5b",
+                "speech_model": self.NVIDIA_SPEECH_MODEL.strip() or "magpie-tts-multilingual",
                 "models": self._parse_models(self.NVIDIA_MODELS, self.NVIDIA_DEFAULT_MODEL.strip()),
                 "allows_custom_base_url": False,
             },
