@@ -1,0 +1,14 @@
+# ==========================================
+# 개발·테스트 전용 의존성
+# ==========================================
+# 운영(서버 실행)에 필요한 패키지는 requirements.txt에 있습니다.
+# 이 파일은 그 목록을 그대로 포함하고, 테스트에만 필요한 패키지를 추가합니다.
+#
+# 설치 방법 (backend 폴더에서):
+#   .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+
+# 운영용 패키지 전체 포함
+-r requirements.txt
+
+# FastAPI의 TestClient(가짜 브라우저로 API를 호출하는 테스트 도구)가 내부적으로 사용
+httpx>=0.27,<1
