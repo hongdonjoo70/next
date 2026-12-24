@@ -381,3 +381,90 @@ def test_browser_crypto_and_ranking_match_backend(client, tmp_path):
     # Ranking in the browser matches the backend's paragraph embeddings
     assert out["ranked"][0] == "제주도에서 자동차 사고"
     assert out["paragraphs"] == split_diary_paragraphs("첫 줄\n둘째 줄")
+
+
+def test_picture_diary_non_mock_weather_prompt_and_display_size(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.ai_modules.picture_diary import handler as pd_handler
+
+    fake_client = SimpleNamespace(image_provider="openai")
+    assert pd_handler._diary_image_size(fake_client, {"display_width": "bad", "display_height": "bad"})
+    assert pd_handler._diary_image_size(fake_client, {"display_width": 900, "display_height": 600})
+
+    monkeypatch.setattr(
+        pd_handler,
+        "get_settings",
+        lambda: SimpleNamespace(OPENAI_MOCK_MODE=False, WEATHER_DEFAULT_CITY="서울"),
+    )
+
+    # 1) Valid weather response
+    async def ok_weather(city=None, user_id=None):
+        return SimpleNamespace(resolved_location="부산", city="서울", condition="흐림", temperature_c=19.6)
+
+    monkeypatch.setattr(pd_handler, "fetch_today_weather", ok_weather)
+    w1 = asyncio.run(pd_handler._fetch_auto_date_and_weather(1))
+    assert w1["weather_text"] == "부산 · 흐림 20°C"
+    assert w1["weather_condition"] == "흐림"
+
+    # 2) Weather "조회 실패" fallback
+    async def fail_cond_weather(city=None, user_id=None):
+        return SimpleNamespace(resolved_location="", city="대구", condition="조회 실패", temperature_c=None)
+
+    monkeypatch.setattr(pd_handler, "fetch_today_weather", fail_cond_weather)
+    w2 = asyncio.run(pd_handler._fetch_auto_date_and_weather(1))
+    assert w2["weather_text"] == "대구 · 맑음"
+    assert w2["weather_condition"] == "맑음"
+
+    # 3) Weather exception fallback
+    async def boom_weather(city=None, user_id=None):
+        raise RuntimeError("network")
+
+    monkeypatch.setattr(pd_handler, "fetch_today_weather", boom_weather)
+    w3 = asyncio.run(pd_handler._fetch_auto_date_and_weather(1))
+    assert w3["weather_text"] == "서울 · 맑음"
+    assert w3["temperature_c"] is None
+
+    # 4) _build_diary_image_prompt in non-mock mode: valid reply, [Mock: fallback, exception fallback
+    class FakeLLM:
+        def __init__(self, reply=None, fail=False):
+            self.reply = reply
+            self.fail = fail
+
+        async def chat_completion(self, **_kwargs):
+            if self.fail:
+                raise RuntimeError("llm down")
+            return self.reply
+
+    p_ok = asyncio.run(
+        pd_handler._build_diary_image_prompt(
+            client=FakeLLM('"Warm autumn park walk with golden leaves"'),
+            entry_date="2026-10-01",
+            weather="맑음",
+            title="산책",
+            content="공원을 걸었다.",
+        )
+    )
+    assert p_ok == "Warm autumn park walk with golden leaves"
+
+    p_mock_reply = asyncio.run(
+        pd_handler._build_diary_image_prompt(
+            client=FakeLLM("[Mock: ignored]"),
+            entry_date="2026-10-01",
+            weather="맑음",
+            title="산책",
+            content="공원을 걸었다.",
+        )
+    )
+    assert "Warm hand-painted watercolor" in p_mock_reply
+
+    p_err = asyncio.run(
+        pd_handler._build_diary_image_prompt(
+            client=FakeLLM(fail=True),
+            entry_date="2026-10-01",
+            weather="맑음",
+            title="산책",
+            content="공원을 걸었다.",
+        )
+    )
+    assert "Warm hand-painted watercolor" in p_err

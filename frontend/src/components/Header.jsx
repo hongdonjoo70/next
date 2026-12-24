@@ -58,22 +58,22 @@ export default function Header() {
   return (
     <>
       <header className="bg-white border-b border-slate-200 sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <Link
             to={isAdmin ? '/admin' : '/'}
-            className="flex items-center gap-2.5 text-slate-900 font-extrabold text-xl tracking-wider hover:text-red-600 transition-colors"
+            className="flex items-center gap-1.5 sm:gap-2.5 text-slate-900 font-extrabold text-lg sm:text-xl tracking-wider hover:text-red-600 transition-colors shrink-0"
           >
-            <NextBrandIcon className="w-9 h-9 rounded-xl shadow-xs shrink-0" />
+            <NextBrandIcon className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl shadow-xs shrink-0" />
             <span>NEXT</span>
           </Link>
 
           {user && (
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
               {isAdmin && (
                 <Link
                   to="/admin"
                   data-testid="admin-nav-btn"
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-100 transition-colors"
+                  className="inline-flex h-9 shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2 sm:px-3 text-xs sm:text-sm font-medium text-indigo-700 hover:bg-indigo-100 transition-colors"
                 >
                   <Settings className="w-4 h-4" aria-hidden="true" />
                   <span>관리자 설정</span>
@@ -93,7 +93,7 @@ export default function Header() {
                       ? '데이터 저장 폴더 설정이 필요합니다'
                       : '설정 (가입 정보 / Model / 폴더)'
                 }
-                className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
+                className={`inline-flex h-9 shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg border px-2 sm:px-3 text-xs sm:text-sm font-medium transition-colors ${
                   apiKeyMissing || folderWarning
                     ? 'border-rose-300 bg-rose-50 text-rose-800 hover:bg-rose-100'
                     : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
@@ -129,7 +129,7 @@ export default function Header() {
                     ? `현재 위치: ${activeLocation.city}`
                     : '날씨 기준 위치 설정'
                 }
-                className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-sm font-medium transition-colors ${
+                className={`inline-flex h-9 shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg border px-2 sm:px-3 text-xs sm:text-sm font-medium transition-colors ${
                   activeLocation?.manualCity
                     ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
                     : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -153,7 +153,7 @@ export default function Header() {
                 type="button"
                 onClick={handleLogout}
                 data-testid="logout-btn"
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
+                className="inline-flex h-9 shrink-0 items-center gap-1 sm:gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 sm:px-3 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition-colors"
               >
                 <LogOut className="w-4 h-4" aria-hidden="true" />
                 <span>로그아웃</span>

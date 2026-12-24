@@ -57,6 +57,30 @@ conn.close()
   );
 }
 
+// 만개 직전(29방울) 튤립 화분을 지난달 기록으로 적는다 (§23). 마지막 한 방울은 화면에서 실제로 준다.
+function seedAlmostBloomed(username: string) {
+  const backendDir = path.resolve(__dirname, '../../../backend');
+  const script = `
+import sqlite3, sys
+core = sqlite3.connect(sys.argv[1])
+uid = core.execute("SELECT id FROM users WHERE username=?", (sys.argv[3],)).fetchone()[0]
+core.close()
+conn = sqlite3.connect(sys.argv[2])
+pot_id = conn.execute("INSERT INTO app_daily_pause_garden_pots (user_id, pot_no, seed_kind, flower, planted_at) "
+                      "VALUES (?, 1, 'chosen', 'tulip', '2026-11-01 00:00:00')", (uid,)).lastrowid
+for n in range(29):
+    conn.execute("INSERT INTO app_daily_pause_garden_waters (user_id, pot_id, day, seq, watered_at) VALUES (?, ?, ?, ?, '2026-11-01 00:00:00')",
+                 (uid, pot_id, f"2026-11-0{1 + n // 10}", n % 10 + 1))
+conn.commit()
+conn.close()
+`;
+  execFileSync(
+    resolvePythonExe(),
+    ['-c', script, path.join(backendDir, 'test_app.db'), path.join(backendDir, 'test_service_dbs', 'daily_pause.db'), username],
+    { cwd: backendDir },
+  );
+}
+
 test.describe('오늘의 쉼표 (daily-pause)', () => {
   test.beforeEach(async ({ page, request }) => {
     resetTestDb();
@@ -259,6 +283,115 @@ test.describe('오늘의 쉼표 (daily-pause)', () => {
     await expect(page.getByTestId(`${T}-card-0`)).toContainText('다음 달의 카드');
     const box = (await page.getByTestId(`${T}-result`).boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(375);
+  });
+
+  test('지난 운세: 켜야 남고, 달력에서 다시 보고, 지운 타로는 되살아나지 않는다 (휴대폰 폭 포함)', async ({ page }) => {
+    const id = (s: string) => page.getByTestId(`${ID}-${s}`);
+    const fortune = async () => {
+      await id('tab-zodiac').click();
+      await id('zodiac-month-7').click();
+      await id('zodiac-day-1').click();
+      // 앞서 본 결과가 화면에 남아 있어, 보이는지로는 새 결과인지 알 수 없다. 응답이 온 것을 기다린다.
+      const done = page.waitForResponse((r) => r.url().endsWith('/run') && !!r.request().postData()?.includes('"zodiac"'));
+      await id('zodiac-submit').click();
+      await done;
+      await expect(id('fortune-result')).toBeVisible();
+    };
+    await fortune(); // 켜기 전에 본 것은 남지 않는다
+
+    await id('history-open').click();
+    await expect(id('history-intro')).toContainText('생년월일과 별자리·일주 이름은 저장하지 않아요');
+    await expect(id('history-calendar')).toHaveCount(0);
+    await id('history-on').click();
+    await expect(id('history-hint')).toContainText('남긴 기록이 없어요');
+    await id('history-back').click();
+
+    await fortune();
+    const score = (await id('fortune-overall').innerText()).match(/\d+/)![0];
+    await id('tab-tarot').click();
+    await id('tarot-shuffle').click();
+    await id('tarot-slot-4').press('Enter'); // 펼친 카드가 서로 겹쳐 마우스로는 옆 카드에 가릴 수 있다
+    await id('tarot-open').click();
+    await expect(id('tarot-result')).toBeVisible();
+    const card = await id('tarot-result').getByRole('img').first().getAttribute('alt');
+
+    await id('history-open').click();
+    await expect(id('tab-zodiac')).toBeHidden();
+    const cells = id('history-calendar').locator('button:not([disabled])');
+    await expect(cells).toHaveCount(1);
+    await expect(cells).toHaveAttribute('aria-label', new RegExp(`총운 ${score}점, 타로 1번`));
+    await cells.click();
+    await expect(id('history-zodiac')).toContainText(score);
+    await expect(id('history-tarot-today-one').getByRole('img')).toHaveAttribute('alt', card!);
+    await expect(id('history-next')).toBeDisabled();
+    await id('history-kind-saju').click();
+    await expect(cells).toHaveAttribute('aria-label', /타로 1번/); // 사주는 보지 않아 점수 없이 타로 표시만
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    // 페이지 전체가 아니라 이 화면만 잰다: 포털 공통 머리말의 폭은 이 서비스가 정하지 않는다.
+    const over = await id('history').evaluate((el) =>
+      [el, ...el.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > window.innerWidth).length
+    );
+    expect(over).toBe(0);
+
+    // 하루치 지우기 → 타로 탭이 오늘 카드를 다시 불러와도 기록은 되살아나지 않는다
+    await id('history-delete-day').click();
+    await id('history-delete-day-yes').click();
+    await expect(cells).toHaveCount(0);
+    await page.reload();
+    await id('tab-tarot').click();
+    await expect(id('tarot-locked')).toBeVisible();
+    await id('history-open').click();
+    await expect(id('history-hint')).toContainText('남긴 기록이 없어요');
+
+    // 이전 달로 넘겼다 돌아오기, 그만 남기기
+    const month = await id('history-month').innerText();
+    await id('history-prev').click();
+    await expect(id('history-month')).not.toHaveText(month);
+    await id('history-next').click();
+    await expect(id('history-month')).toHaveText(month);
+    await id('history-off').click();
+    await expect(id('history-intro')).toBeVisible();
+  });
+
+  test('쉼 화분: 만개하면 바로 보상을 받고, 계속 키우거나 새 씨앗을 고른다', async ({ page }) => {
+    const g = (s: string) => page.getByTestId(`${ID}-garden-${s}`);
+    // 서비스 표는 처음 쓸 때 만들어지므로, 화분 탭을 한 번 연 뒤에 기록을 적는다.
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(g('message')).toBeVisible();
+    seedAlmostBloomed(user.username);
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await g('water').click();
+
+    // 고르기 전에 이미 뱃지·화분·포인트를 받았다
+    await expect(g('stage')).toHaveText('만개');
+    await expect(g('new-badges')).toBeVisible();
+    await expect(g('new-pots')).toBeVisible();
+    await expect(g('notice')).toContainText('+50 포인트');
+    await expect(g('after-bloom')).toBeVisible();
+    await expect(g('water')).toHaveCount(0);
+
+    // 새 씨앗은 한 번 더 묻고, 취소하면 그대로다
+    await g('leave').click();
+    await expect(g('leave-confirm')).toContainText('분홍 튤립을 화분에서 빼고');
+    await g('leave-no').click();
+    await g('keep').click();
+    await expect(g('kept')).toHaveText('함께한 지 1일 · 만개 뒤 물 0번');
+    await expect(g('after-bloom')).toHaveCount(0);
+    await g('water').click();
+    await expect(g('kept')).toHaveText('함께한 지 1일 · 만개 뒤 물 1번');
+
+    // 새로고침해도 꽃과 선택이 남는다
+    await page.reload();
+    await page.getByTestId(`${ID}-tab-garden`).click();
+    await expect(g('kept')).toHaveText('함께한 지 1일 · 만개 뒤 물 1번');
+    await expect(g('stage')).toHaveText('만개');
+
+    await g('leave').click();
+    await g('leave-yes').click();
+    await expect(g('message')).toContainText('도감에 남아 있어요');
+    await expect(g('pot')).toHaveCount(0);
   });
 
   test('쉼 화분: 씨앗 심기 → 기본 물 3번 → 미션(운세)으로 물 받기, 머리말 화분과 새로고침 뒤에도 유지', async ({ page }) => {

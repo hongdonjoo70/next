@@ -28,8 +28,12 @@ SCAM_PHRASES = (
     "몰빵",
 )
 
-_UNIT = {"조": 10**12, "억": 10**8, "만": 10**4}
-_AMOUNT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|억|만)?")
+# "5천억"처럼 한글 자릿수가 붙은 표기도 읽습니다. 빠뜨리면 5천억을 5원으로 읽어 맞는 주장도 '불일치'가 됩니다.
+_UNIT = {
+    "조": 10**12, "천억": 10**11, "백억": 10**10, "십억": 10**9, "억": 10**8,
+    "천만": 10**7, "백만": 10**6, "만": 10**4,
+}
+_AMOUNT_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(조|천억|백억|십억|억|천만|백만|만)?")
 
 
 def parse_amount_krw(text: Optional[str]) -> Optional[float]:
@@ -74,6 +78,51 @@ def grade_financial(claimed: float, actual: float, year_stated: bool) -> Grade:
 
 
 # ---------- 분기·반기 실적 ----------
+# 글 속의 실적 숫자 찾기 (연도·분기 숫자와 헷갈리지 않게 단위가 붙은 것만)
+_MONEY_RE = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:조|[천백십]?억)(?:\s*\d[\d,]*(?:\.\d+)?\s*[천백십]?억)?")
+_RATE_RE = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(%|퍼센트|배(?!당))")
+_METRIC_RES = (
+    ("매출액", re.compile(r"매출(?!총이익|원가|채권)")),
+    ("영업이익", re.compile(r"영업이익(?!률)")),
+    ("당기순이익", re.compile(r"순이익(?!률)")),
+)
+
+
+def unchecked_parts(claim, claims: list) -> list[str]:
+    """실적 주장 문장에 적혀 있지만 어떤 주장에서도 대조하지 않은 지표·숫자를 돌려줍니다.
+
+    왜 필요한가: AI가 "매출 300조, 영업이익 50조"를 주장 하나로 묶으면 코드는 매출만 대조합니다. 그대로 '일치'를 주면
+    확인하지 않은 영업이익까지 맞다고 보이므로(2026-12-23 배포본에서 발견), 남은 것이 있는지 코드가 직접 셉니다.
+    같은 문장을 나눈 다른 주장이 대조한 숫자는 거기서 따로 판정되므로 남은 것으로 보지 않습니다.
+    """
+    metrics, turnarounds, amounts, rates = set(), set(), [], []
+    for c in claims:
+        if c.kind == "실적":
+            metrics.add(c.metric)
+            # 판정 코드(handler)는 전환 → 증감률 → 금액 순서로 하나만 대조하므로, 실제로 대조한 값만 셉니다.
+            if c.turnaround:
+                turnarounds.add(c.turnaround)
+            elif c.growth_pct is not None:
+                rates.append(abs(c.growth_pct))
+            elif (amount := parse_amount_krw(c.amount_text)) is not None:
+                amounts.append(amount)
+        elif c.kind == "주가" and c.change_pct is not None:
+            rates.append(abs(c.change_pct))
+
+    def seen(value: float, known: list[float]) -> bool:
+        return any(math.isclose(value, k, rel_tol=1e-6) for k in known)
+
+    left = [name for name, pattern in _METRIC_RES if pattern.search(claim.text) and name not in metrics]
+    left += [m.group(0).strip() for m in _MONEY_RE.finditer(claim.text) if not seen(parse_amount_krw(m.group(0)), amounts)]
+    for m in _RATE_RE.finditer(claim.text):
+        number = float(m.group(1).replace(",", ""))
+        if not seen(abs(number - 1) * 100 if m.group(2) == "배" else number, rates):  # "2배" = +100%
+            left.append(m.group(0))
+    squashed = claim.text.replace(" ", "")
+    left += [t for t in ("흑자전환", "적자전환") if t in squashed and t not in turnarounds]
+    return left
+
+
 GROWTH_TOLERANCE_PCT = 5.0  # 증감률 주장 허용 오차: 5%p
 
 # 보고서가 확실히 나와 있는 날 = 법정 제출 기한 다음 날 (사업보고서 90일, 분기·반기 45일).

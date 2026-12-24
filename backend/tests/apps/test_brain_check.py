@@ -1522,6 +1522,8 @@ def test_review_rotation_restores_compare_shape(client):
     for it in out["items"]:
         # 되돌린 모습은 「같음」이면 기준 도형과 똑같고, 「뒤집힘」이면 거울 모양이라 다릅니다.
         assert (it["restored"] == it["base"]) == (not it["mirrored"])
+        # 「틀린 문제 다시 풀기」(§21)는 이 값들로 화면에서 채점하고 설명합니다.
+        assert it["answer"] == int(it["mirrored"]) and it["angle"] in (0, 90, 180, 270)
 
 
 def test_review_is_empty_when_all_correct_and_rejects_other_games(client):

@@ -1003,6 +1003,373 @@ def test_reading_club_participant_persona_customization(client):
     assert participants[1]["role_ko"] == "철학·주제 탐구자"
 
 
+def test_txt_splitter_covers_encodings_marker_families_front_matter_and_oversized_paragraphs():
+    from app.ai_modules.reading_club import txt_splitter
+
+    # Encoding fallbacks: CP949 Korean + invalid raw bytes (latin-1 fallback)
+    cp949_bytes = "한글 인코딩 테스트입니다.".encode("cp949")
+    assert txt_splitter.decode_txt_bytes(cp949_bytes) == "한글 인코딩 테스트입니다."
+    assert len(txt_splitter.decode_txt_bytes(b"\xff\xfe\x80\x81")) >= 1
+
+    # Marker validation guards
+    assert txt_splitter._is_valid_marker_rest(" was a dark night.", "Chapter 1 was a dark night.") is False
+    assert txt_splitter._is_valid_marker_rest(" title,", "Chapter 1 title,") is False
+    assert txt_splitter._is_valid_marker_rest(" .... 12", "Chapter 1 .... 12") is False
+    assert txt_splitter._is_valid_marker_rest(": Dawn", "Chapter 1: Dawn") is True
+
+    # Tier 2: Korean chapters with front matter
+    kr_book = (
+        "서문\n" + ("이 책의 머리말입니다. " * 6) + "\n\n"
+        "제1장 시작\n" + ("첫 번째 장의 본문 이야기가 길게 이어집니다. " * 6) + "\n\n"
+        "제2장 전개\n" + ("두 번째 장의 본문 이야기가 길게 이어집니다. " * 6) + "\n"
+    )
+    kr_res = txt_splitter.analyze_and_split_txt(kr_book.encode("utf-8"))
+    assert kr_res.split_method == "txt_chapter_markers"
+    assert len(kr_res.chapters) == 2
+    assert any("서문" in s for s in kr_res.excluded_sections)
+
+    # Tier 2: Part/Book, Section, Bare Roman, Bare Arabic
+    part_book = (
+        "Preface\n" + ("Opening remarks for readers. " * 6) + "\n\n"
+        "Part I: Departure\n" + ("Journey begins across the valley. " * 6) + "\n\n"
+        "Part II: Arrival\n" + ("The travelers finally reach the coast. " * 6) + "\n"
+    )
+    assert txt_splitter.analyze_and_split_txt(part_book.encode("utf-8")).split_method == "txt_chapter_markers"
+
+    sec_book = (
+        "Section 1\n" + ("First section discussion body text. " * 6) + "\n\n"
+        "Section 2\n" + ("Second section discussion body text. " * 6) + "\n"
+    )
+    assert txt_splitter.analyze_and_split_txt(sec_book.encode("utf-8")).split_method == "txt_chapter_markers"
+
+    roman_book = (
+        "Introductory text before chapter one.\n\n"
+        "I\n\n" + ("Roman chapter one body paragraph content. " * 6) + "\n\n"
+        "II\n\n" + ("Roman chapter two body paragraph content. " * 6) + "\n\n"
+        "III\n\n" + ("Roman chapter three body paragraph content. " * 6) + "\n"
+    )
+    roman_res = txt_splitter.analyze_and_split_txt(roman_book.encode("utf-8"))
+    assert roman_res.split_method == "txt_chapter_markers"
+    assert [c.title for c in roman_res.chapters] == ["Chapter I", "Chapter II", "Chapter III"]
+
+    arabic_book = (
+        "1\n\n" + ("Arabic chapter one body paragraph content. " * 6) + "\n\n"
+        "2\n\n" + ("Arabic chapter two body paragraph content. " * 6) + "\n\n"
+        "3\n\n" + ("Arabic chapter three body paragraph content. " * 6) + "\n"
+    )
+    arabic_res = txt_splitter.analyze_and_split_txt(arabic_book.encode("utf-8"))
+    assert arabic_res.split_method == "txt_chapter_markers"
+    assert len(arabic_res.chapters) == 3
+
+    # Tier 3: Strip leading Preface + split oversized paragraph & sentence safely by max_bytes
+    front_text = "Preface\nOpening note.\n1. Story Start\nMain prose paragraph."
+    cleaned, excluded = txt_splitter._strip_front_matter_blocks(front_text)
+    assert excluded == ["Preface"]
+    assert cleaned.startswith("1. Story Start")
+
+    long_sentence = "가나다라마바사아자차카타파하" * 15
+    chunks = txt_splitter.split_text_by_30k_paragraphs(
+        f"첫 번째 짧은 문장입니다. {long_sentence}. 마지막 문장입니다.",
+        max_bytes=120,
+    )
+    assert len(chunks) >= 4
+    assert all(c.byte_size <= 120 for c in chunks)
+
+
+def test_reading_club_handler_prompts_and_non_mock_llm_flows(client, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from app.ai_modules.reading_club import handler as rc
+
+    # 1) _extract_json_object variants
+    assert rc._extract_json_object("") is None
+    assert rc._extract_json_object('```json\n{"k": 1}\n```') == {"k": 1}
+    assert rc._extract_json_object('prefix {"k": 2} suffix') == {"k": 2}
+    assert rc._extract_json_object("plain text") is None
+
+    # 2) _build_discussion_system_prompt across all directives, languages, and spoiler blocks
+    policy = {
+        "blocked_future_chapters": [{"chapter_index": 3, "title": "Ch 3"}],
+        "allowed_future_chapters": [{"chapter_index": 4, "title": "Ch 4"}],
+    }
+    for directive in (
+        "opening",
+        "next_lens:question",
+        "ask_additional_or_finish",
+        "discuss_additional_and_recheck",
+        "close_chapter",
+        "other",
+    ):
+        for lang in ("en", "ko"):
+            prompt = rc._build_discussion_system_prompt(
+                book_title="The Great Book",
+                book_author="Author A",
+                chapter_index=2,
+                chapter_title="Chapter 2",
+                spoiler_policy=policy,
+                previous_summaries=[{"chapter_index": 1, "title": "Ch 1", "summary": "Intro summary"}],
+                retrieved_prev_excerpts=[{"chapter_index": 1, "title": "Ch 1", "excerpt": "Old quote"}],
+                current_chapter_text="Current chapter body.",
+                related_memories=[{"chapter_index": 1, "chapter_title": "Ch 1", "similarity_percent": 88, "summary_text": "Note"}],
+                reply_lang=lang,
+                turn_directive=directive,
+                chapter_state={"current_lens": "memorable"},
+                reader_name="민수",
+            )
+            assert "The Great Book" in prompt and "민수" in prompt
+
+    # 3) _build_group_participant_instruction variants
+    all_ai = rc._get_active_ai_participants(4)
+    assert "YOUR CHARACTER" in rc._build_group_participant_instruction(
+        active_ai=[all_ai[0]], responders=[all_ai[0]], is_targeted=False, reply_lang="en"
+    )
+    assert "specifically addressed YOU" in rc._build_group_participant_instruction(
+        active_ai=all_ai, responders=[all_ai[0]], is_targeted=True, reply_lang="en"
+    )
+    assert "MULTI-PARTICIPANT" in rc._build_group_participant_instruction(
+        active_ai=all_ai, responders=all_ai[:2], is_targeted=False, reply_lang="ko"
+    )
+
+    # 4) Non-mock LLM flows via injected fake client
+    class FakeReadingClient:
+        provider = "openai"
+        default_model = "fake-chat"
+        embedding_provider = "openai"
+        embedding_model = "fake-emb"
+        speech_provider = "openai"
+        speech_model = "fake-tts"
+
+        def __init__(self, responses):
+            self._responses = list(responses)
+
+        async def chat_completion(self, **_kwargs):
+            nxt = self._responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+        async def create_embeddings(self, texts, **_kwargs):
+            return {"vectors": [[0.1, 0.2, 0.3] for _ in texts]}
+
+    headers = _register_and_login(client, "reader_nonmock_u")
+    monkeypatch.setattr(rc, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+
+    def install(responses):
+        fake = FakeReadingClient(responses)
+        monkeypatch.setattr(rc, "get_openai_client", lambda *_a, **_kw: fake)
+
+    # generate_outline non-mock (filters Preface, keeps real chapters) + fallback on error
+    install([json.dumps(["Preface", "Chapter 1: Dawn", "Chapter 2: Storm"])])
+    out_res = client.post(
+        "/api/ai-apps/app-10/run",
+        json={"action": "generate_outline", "title": "Ocean Tales", "author": "Kim"},
+        headers=headers,
+    )
+    assert out_res.status_code == 200
+    assert [c["title"] for c in out_res.json()["result"]["chapters"]] == ["Chapter 1: Dawn", "Chapter 2: Storm"]
+
+    install([RuntimeError("outline err")])
+    out_fb = client.post(
+        "/api/ai-apps/app-10/run",
+        json={"action": "generate_outline", "title": "Ocean Tales"},
+        headers=headers,
+    )
+    assert out_fb.status_code == 200 and len(out_fb.json()["result"]["chapters"]) == 5
+
+    # start_chapter non-mock (summarizes previous chapter + generates opening)
+    install([
+        "Chapter 1 introduced the seaside town and the protagonist's arrival.",
+        "Hello 민수! What image from Chapter 2 stood out most to you?",
+    ])
+    start_res = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "start_chapter",
+            "reader_name": "민수",
+            "book": {"title": "Ocean Tales", "author": "Kim", "language_mode": "en", "participant_count": 3},
+            "chapter": {"chapter_index": 2, "title": "Chapter 2: Storm", "text": "The storm hit the harbor."},
+            "chapters_meta": [
+                {"chapter_index": 1, "title": "Chapter 1: Dawn", "status": "completed"},
+                {"chapter_index": 2, "title": "Chapter 2: Storm", "status": "in_progress"},
+                {"chapter_index": 3, "title": "Chapter 3: Calm", "status": "not_started"},
+            ],
+            "previous_chapters": [
+                {"chapter_index": 1, "title": "Chapter 1: Dawn", "summary": "", "summary_source_text": "Dawn broke quietly over the harbor."}
+            ],
+        },
+        headers=headers,
+    )
+    assert start_res.status_code == 200
+    st_data = start_res.json()["result"]
+    assert len(st_data["generated_summaries"]) == 1
+    assert "Chapter 2" in st_data["opening_message"]["text"]
+
+    # send_message non-mock (Korean -> English auto-translate + multi-participant JSON replies)
+    p1_id, p2_id = st_data["participants"][0]["id"], st_data["participants"][1]["id"]
+    install([
+        "The storm scene felt intense and vivid.",
+        json.dumps({
+            "replies": [
+                {"speaker_id": p1_id, "text": "I felt the same intensity!"},
+                {"speaker_id": p2_id, "text": "Which moment felt most tense to you?"},
+            ]
+        }),
+    ])
+    msg_res = client.post(
+        "/api/ai-apps/app-10/run",
+        json={
+            "action": "send_message",
+            "reader_name": "민수",
+            "book": {"title": "Ocean Tales", "language_mode": "en", "participant_count": 3},
+            "chapter": {"chapter_index": 2, "title": "Chapter 2: Storm", "text": "The storm hit the harbor."},
+            "chapters_meta": [{"chapter_index": 2, "title": "Chapter 2: Storm", "status": "in_progress"}],
+            "message": "폭풍 장면이 정말 생생했어요.",
+            "chapter_state": st_data["chapter_state"],
+        },
+        headers=headers,
+    )
+    assert msg_res.status_code == 200
+    m_data = msg_res.json()["result"]
+    assert m_data["user_message"]["text"] == "폭풍 장면이 정말 생생했어요."
+    assert len(m_data["assistant_messages"]) == 2
+
+    # translate_message non-mock: success + failure (non-Korean output -> 502)
+    install(["폭풍 장면이 매우 강렬했어요."])
+    tr_ok = client.post(
+        "/api/ai-apps/app-10/run",
+        json={"action": "translate_message", "text": "The storm scene was intense."},
+        headers=headers,
+    )
+    assert tr_ok.status_code == 200
+    assert "폭풍" in tr_ok.json()["result"]["korean_translation"]
+
+    install(["Still English only", "Still English only"])
+    tr_fail = client.post(
+        "/api/ai-apps/app-10/run",
+        json={"action": "translate_message", "text": "The storm scene was intense."},
+        headers=headers,
+    )
+    assert tr_fail.status_code == 502
+
+
+def test_reading_club_state_pacing_mock_replies_and_previous_summaries(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app.ai_modules.reading_club import handler as rc
+
+    # _advance_chapter_state transitions: asking_additional, completed, lens progression
+    st, d = rc._advance_chapter_state(
+        {"stage": "asking_additional", "covered_lenses": ["memorable"]},
+        focus_tag="",
+        raw_user_text="없어요 마무리해요",
+        delivered_text="no more topics",
+    )
+    assert st["stage"] == "completed" and d == "close_chapter"
+
+    st, d = rc._advance_chapter_state(
+        {"stage": "asking_additional", "covered_lenses": ["memorable"]},
+        focus_tag="",
+        raw_user_text="하나 더 이야기하고 싶어요",
+        delivered_text="I have another point about the symbol",
+    )
+    assert st["stage"] == "asking_additional" and d == "discuss_additional_and_recheck"
+
+    st, d = rc._advance_chapter_state(
+        {"stage": "completed", "covered_lenses": list(rc.LENS_ORDER)},
+        focus_tag="",
+        raw_user_text="없어요",
+        delivered_text="no thanks",
+    )
+    assert d == "close_chapter"
+
+    st, d = rc._advance_chapter_state(
+        {"stage": "completed", "covered_lenses": list(rc.LENS_ORDER)},
+        focus_tag="",
+        raw_user_text="추가 질문 있어요",
+        delivered_text="Wait I want to discuss the ending again",
+    )
+    assert st["stage"] == "asking_additional" and d == "discuss_additional_and_recheck"
+
+    st, d = rc._advance_chapter_state(
+        {"stage": "discussing_lenses", "covered_lenses": [], "current_lens": None},
+        focus_tag="",
+        raw_user_text="인상 깊었어요",
+        delivered_text="Very memorable",
+    )
+    assert d.startswith("next_lens:")
+
+    # _build_mock_reply across ko/en and all directives + related_memories / retrieved_prev
+    for lang in ("ko", "en"):
+        for directive in (
+            "close_chapter",
+            "ask_additional_or_finish",
+            "discuss_additional_and_recheck",
+            "next_lens:question",
+            "next_lens:empathy",
+            "next_lens:emotion",
+            "next_lens:memorable",
+        ):
+            r = rc._build_mock_reply(
+                chapter_index=2,
+                chapter_title="Ch 2",
+                reply_lang=lang,
+                turn_directive=directive,
+                retrieved_prev=[{"chapter_index": 1, "excerpt": "prev"}],
+                related_memories=[{"chapter_index": 1, "summary": "mem"}] if directive.startswith("next_lens") else [],
+                reader_name="민수",
+            )
+            assert isinstance(r, str) and len(r) > 10
+
+    # _summarize_missing_previous_chapters: mock + non-mock (valid, empty, exception)
+    prev = [
+        "skip_non_dict",
+        {"chapter_index": 0, "title": "Invalid"},
+        {"chapter_index": 1, "title": "Ch 1", "summary": "Existing summary"},
+        {"chapter_index": 2, "title": "Ch 2", "summary_source_text": "The hero set sail at dawn."},
+        {"chapter_index": 3, "title": "Ch 3", "summary_source_text": ""},
+    ]
+    monkeypatch.setattr(rc, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=True))
+    all_m, gen_m = asyncio.run(
+        rc._summarize_missing_previous_chapters(
+            client=None, book_title="Sea", previous_chapters=prev, current_chapter_index=4
+        )
+    )
+    assert len(all_m) == 3 and len(gen_m) == 2
+
+    class FakeSummClient:
+        def __init__(self, reply=None, fail=False):
+            self._reply = reply
+            self._fail = fail
+
+        async def chat_completion(self, **_kw):
+            if self._fail:
+                raise RuntimeError("boom")
+            return self._reply
+
+    monkeypatch.setattr(rc, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+    _, gen_ok = asyncio.run(
+        rc._summarize_missing_previous_chapters(
+            client=FakeSummClient("Concise summary."), book_title="Sea", previous_chapters=prev, current_chapter_index=4
+        )
+    )
+    assert gen_ok[0]["summary"] == "Concise summary."
+
+    _, gen_empty = asyncio.run(
+        rc._summarize_missing_previous_chapters(
+            client=FakeSummClient(""), book_title="Sea", previous_chapters=prev, current_chapter_index=4
+        )
+    )
+    assert "Summary of Ch 2" in gen_empty[0]["summary"]
+
+    _, gen_err = asyncio.run(
+        rc._summarize_missing_previous_chapters(
+            client=FakeSummClient(fail=True), book_title="Sea", previous_chapters=prev, current_chapter_index=4
+        )
+    )
+    assert "Summary of Ch 2" in gen_err[0]["summary"]
+
+
+
 
 
 

@@ -129,7 +129,7 @@ const fmtPlayedAt = (iso) =>
   new Date(iso).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
 // footer: 종합 세트 안의 게임이면 「다음 게임 / 잠깐 쉬기」 버튼으로 바꿔 끼웁니다(SetViews.jsx).
-export default function ResultView({ result, run, busy, onRetry, onGuide, onHome, footer }) {
+export default function ResultView({ result, run, busy, onRetry, onGuide, onHome, onWrongRetry, footer }) {
   const past = Boolean(result.created_at); // 최근 기록에서 다시 연 판
   const [explanation, setExplanation] = useState(result.explanation ?? null);
   const [loading, setLoading] = useState(false);
@@ -254,7 +254,7 @@ export default function ResultView({ result, run, busy, onRetry, onGuide, onHome
         )}
       </section>
 
-      <ReviewSection result={result} run={run} />
+      <ReviewSection result={result} run={run} onWrongRetry={onWrongRetry} />
 
       <section className="rounded-2xl border border-slate-200 p-5">
         {!explanation && (

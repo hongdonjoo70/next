@@ -86,10 +86,10 @@ const RELATION_TEXT = {
   resting: '바깥의 기운이 센 날이라 무리하지 않고 쉬어 가면 좋아요.',
 };
 
-const md = (iso) => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
+export const md = (iso) => `${Number(iso.slice(5, 7))}월 ${Number(iso.slice(8, 10))}일`;
 
 // 총운 단계 1~5를 진하기 5단계로 (1단계 30~44점 … 5단계 90~100점, 설계서 §16-3).
-const CELL = {
+export const CELL = {
   // 이웃한 단계가 한눈에 구분되도록 진하기를 한 칸씩 건너뛰며 고른다 (1단계는 보라가 아닌 회색).
   1: 'bg-slate-100 text-slate-500',
   2: 'bg-violet-100 text-violet-800',
@@ -97,7 +97,7 @@ const CELL = {
   4: 'bg-violet-500 text-white',
   5: 'bg-violet-700 text-white',
 };
-const GRADE_LEGEND = [
+export const GRADE_LEGEND = [
   [1, '30~'],
   [2, '45~'],
   [3, '60~'],

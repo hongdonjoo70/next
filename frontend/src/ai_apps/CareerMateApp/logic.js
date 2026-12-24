@@ -5,7 +5,7 @@
 // - 육각형 그래프(SVG 글자), 어울리는 이유, 결과 복사 글, 결과 이미지(PNG)
 // =========================================================
 
-import { JOBS, QUESTIONS, TYPES, TYPE_ORDER, jobImg, typeImg } from './data';
+import { JOBS, QUESTIONS, TYPES, TYPE_ORDER, jobImg, typeImg } from './data.js';
 
 // 답(1~5점) 36개 → 유형별 % 와 순위
 export function scoreAnswers(answers) {

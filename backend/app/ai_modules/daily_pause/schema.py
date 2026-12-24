@@ -129,6 +129,12 @@ class GardenWaterRequest(BaseModel):
     mode: Literal["garden_water"]
 
 
+class GardenKeepRequest(BaseModel):
+    """만개한 꽃 계속 키우기 (§23). 화분을 비우고 새 씨앗을 심으려면 garden_collect."""
+
+    mode: Literal["garden_keep"]
+
+
 class GardenCollectRequest(BaseModel):
     mode: Literal["garden_collect"]
 
@@ -225,6 +231,39 @@ class GardenDecorPoseRequest(BaseModel):
     angle: int = Field(ge=0, le=359)
 
 
+# ---------- 지난 운세 (§22) ----------
+# 누구의 기록인지는 요청에 없다: 로그인 정보로만 정해 남의 기록을 달라고 할 수 없게 한다.
+class HistoryRequest(BaseModel):
+    """한 달치 달력."""
+
+    mode: Literal["history"]
+    month: str = Field(pattern=r"^20\d{2}-(0[1-9]|1[0-2])$")
+
+
+class HistoryDayRequest(BaseModel):
+    mode: Literal["history_day"]
+    day: date
+
+
+class HistorySetRequest(BaseModel):
+    mode: Literal["history_set"]
+    is_on: bool
+
+
+class HistoryDeleteRequest(BaseModel):
+    """하루치 또는 전부 지우기. day를 빠뜨린 실수로 전부 지워지지 않게, 전부 지우려면 all=true를 꼭 보내야 한다."""
+
+    mode: Literal["history_delete"]
+    day: Optional[date] = None
+    all: bool = False
+
+    @model_validator(mode="after")
+    def _one_target(self):
+        if (self.day is not None) == self.all:
+            raise ValueError("하루(day)와 전부(all) 중 하나만 골라야 합니다.")
+        return self
+
+
 AnyRequest = Annotated[
     Union[
         ZodiacRequest,
@@ -237,6 +276,7 @@ AnyRequest = Annotated[
         GardenPlantRequest,
         GardenWaterRequest,
         GardenCollectRequest,
+        GardenKeepRequest,
         GardenClaimRequest,
         GardenPotStyleRequest,
         GardenShowcaseSetRequest,
@@ -246,6 +286,10 @@ AnyRequest = Annotated[
         GardenDecorPlaceRequest,
         GardenDecorMoveRequest,
         GardenDecorPoseRequest,
+        HistoryRequest,
+        HistoryDayRequest,
+        HistorySetRequest,
+        HistoryDeleteRequest,
     ],
     Field(discriminator="mode"),
 ]
@@ -479,6 +523,66 @@ class TarotTodayResult(BaseModel):
     result: Optional[TarotResult]
 
 
+class HistoryScore(BaseModel):
+    """달력 칸의 총운. 단계·이름은 저장하지 않고 다른 화면과 같은 규칙으로 계산한다."""
+
+    overall: int
+
+    @computed_field
+    @property
+    def grade(self) -> int:
+        return overall_grade(self.overall)[0]
+
+    @computed_field
+    @property
+    def label(self) -> str:
+        return overall_grade(self.overall)[1]
+
+
+class HistoryCell(BaseModel):
+    date: str
+    zodiac: Optional[HistoryScore] = None
+    saju: Optional[HistoryScore] = None
+    tarot_count: int = 0
+
+
+class HistoryResult(BaseModel):
+    mode: Literal["history"] = "history"
+    is_on: bool
+    total: int  # 남아 있는 내 기록 수 (「전부 지우기」를 보여 줄지 정함)
+    month: str
+    today: str
+    first_month: str  # 넘겨 볼 수 있는 가장 오래된 달 (보관 1년)
+    days: list[HistoryCell]  # 기록이 있는 날만
+
+
+class HistoryTarot(BaseModel):
+    spread: Literal["one", "three"]
+    topic: str
+    topic_label: str
+    cards: list[TarotCardOut]
+    message: str
+    message_source: Literal["ai", "fallback"]
+
+
+class HistoryDayResult(BaseModel):
+    mode: Literal["history_day"] = "history_day"
+    date: str
+    zodiac: Optional[Scores] = None
+    saju: Optional[Scores] = None
+    tarot: list[HistoryTarot] = Field(default_factory=list)
+
+
+class HistorySetResult(BaseModel):
+    mode: Literal["history_set"] = "history_set"
+    is_on: bool
+
+
+class HistoryDeleteResult(BaseModel):
+    mode: Literal["history_delete"] = "history_delete"
+    removed: int
+
+
 class FlowerInfo(BaseModel):
     id: str
     name: str
@@ -500,6 +604,9 @@ class PotOut(BaseModel):
     cheer: str  # 화분 아래 응원 글귀 (물 줄 때마다 바뀜)
     meaning: Optional[str]  # 꽃말: 만개했을 때만
     meaning_line: Optional[str]
+    kept: bool  # 만개 뒤 「계속 키우기」를 골랐는지 (§23)
+    kept_days: Optional[int]  # 만개한 날을 1일째로 센 날수
+    extra_waters: int  # 만개 뒤에 준 물
 
 
 class CollectionOut(BaseModel):
@@ -615,15 +722,15 @@ class GardenResult(BaseModel):
     """화분 요청의 공통 응답. 막힌 요청도 오류가 아니라 ok=false와 이유로 돌려준다."""
 
     mode: Literal[
-        "garden", "garden_plant", "garden_water", "garden_collect", "garden_claim", "garden_pot_style", "garden_showcase_set",
+        "garden", "garden_plant", "garden_water", "garden_collect", "garden_keep", "garden_claim", "garden_pot_style", "garden_showcase_set",
         "garden_decor_buy", "garden_decor_place", "garden_decor_move", "garden_decor_pose",
     ]
     ok: bool
     reason: Optional[GardenReason]
     stage_up: bool
     new_badges: list[BadgeOut]
-    new_pot_styles: list[str]  # 이번에 새로 열린 화분 id (도감에 담을 때)
-    points_gained: int  # 이번 요청으로 늘어난 포인트 (물 주기로 단계가 오르거나, 도감에 담아 새 뱃지를 받을 때)
+    new_pot_styles: list[str]  # 이번에 새로 열린 화분 id (만개할 때)
+    points_gained: int  # 이번 요청으로 늘어난 포인트 (물 주기로 단계가 오르거나, 만개해 새 뱃지를 받을 때)
     garden: GardenState
 
 

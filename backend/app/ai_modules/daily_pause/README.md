@@ -8,7 +8,7 @@
 | 사주 | 생년월일(+선택: 태어난 시) → 일주·시주, 오늘 일진과의 오행 관계, 점수·행운 항목. 기간은 별자리와 같고, 주간·월간은 날마다의 관계 분포도 | `saju` (+`period`, `offset`) | 운세 문장만 |
 | 타로 | 주제(오늘 하루·일·관계)와 방식(한 장 / 세 장: 지금·조언·흐름, 주간·월간은 초반·중반·후반), 기간(별자리와 같음)을 고른 뒤, 섞기 → 뒷면 22장 펼치기 → 직접 고르기. 1909년 라이더-웨이트 그림으로 뒤집어 보여 줌. 주제·방식마다 하루 한 번(주간은 한 주, 월간은 한 달에 한 번) | `tarot_today`, `tarot` (+`period`, `offset`) | 풀이 문장만 |
 | 일하는 스타일 | 40문항(4축 × 10문항, 5단계 척도) → 16유형, 축별 비율, 잘 맞는/부딪히기 쉬운 동료, 강점이 드러나는 역할, 업무 장면 4개 | `test_list`, `test_submit` | 쓰지 않음 |
-| 쉼 화분 | 씨앗(무작위 10종 / 직접 고르는 10종)을 심고 「물 주기」로 키움(매일 기본 물 3번 + 오늘의 미션 하나마다 1번, 하루 최대 10번). 30방울에 만개(씨앗·발아·새싹·줄기·꽃몽우리·꽃·만개). 화분 아래 응원 글귀, 만개 때 꽃말 카드, 꽃 도감과 뱃지. 앱 머리말에 작은 화분 | `garden`, `garden_plant`, `garden_water`, `garden_collect`, `garden_claim` | 포털 미션 판정에 코어 `usage_summary`(읽기 전용) |
+| 쉼 화분 | 씨앗(무작위 10종 / 직접 고르는 10종)을 심고 「물 주기」로 키움(매일 기본 물 3번 + 오늘의 미션 하나마다 1번, 하루 최대 10번). 30방울에 만개(씨앗·발아·새싹·줄기·꽃몽우리·꽃·만개). 화분 아래 응원 글귀, 만개 때 꽃말 카드와 계속 키우기 선택, 꽃 도감과 뱃지. 앱 머리말에 작은 화분 | `garden`, `garden_plant`, `garden_water`, `garden_keep`, `garden_collect`, `garden_claim` | 포털 미션 판정에 코어 `usage_summary`(읽기 전용) |
 
 ## 바꾸면 안 되는 원칙
 1. **판정은 코드가, 문장은 AI가 한다.** 별자리·일주·점수·행운 항목·성향 유형은 모두 코드가 정합니다. AI는 정해진 내용을 3~4문장으로 풀어 쓰기만 합니다.
@@ -36,6 +36,7 @@
 | `garden.py` / `garden_db.py` | 쉼 화분 규칙(단계·꽃 20종과 꽃말·뱃지·응원 글귀, 기본 물·미션 표, DB 없음) / 물 주기·심기·도감 담기·미션 판정과 상태 계산 |
 | `showcase.py` / `showcase_db.py` | 쉼 화분 전시관 규칙(별명 검사·금칙어, DB 없음) / 전시 켜기·끄기, 전시관 목록, 응원 하트 |
 | `decor.py` / `decor_db.py` | 쉼 포인트·장식 16종 표와 포인트 계산(DB 없음) / 잔액 계산, 장식 교환·놓기·옮기기·돌리기, 옛 기록 옮기기 |
+| `history_db.py` | 지난 운세 기록: 켜기·끄기, 그날 첫 결과 저장, 달력 조회, 지우기 |
 | `portal_usage.py` | 포털 이용 기록을 코어 `app.core.usage_summary.get_user_service_usage`로만 읽기 (코어 DB 직접 접근 없음, 못 읽으면 포털 미션만 '확인할 수 없음') |
 | `schema.py` | 요청·응답 형식 (`mode`로 구분) |
 
@@ -45,14 +46,16 @@
 - 위치: 배포 환경은 포털과 같은 PostgreSQL, 로컬은 파일 `service_dbs/daily_pause.db` (`DAILY_PAUSE_DATABASE_URL` → 포털이 PostgreSQL이면 같은 서버 → `SERVICE_DB_DIR` → 포털 DB 옆 `service_dbs/` 순서로 정함, interview-coach `db.py`와 같은 규칙)
 - 표: `app_daily_pause_tarot_draws(user_id, day, topic, spread, picks)` — (user_id, day, topic, spread) 유일. 생년월일 등 개인정보는 없습니다.
 - 쉼 화분: `app_daily_pause_garden_pots(user_id, pot_no, seed_kind, flower, planted_at, collected_at)` — (user_id, pot_no) 유일, `app_daily_pause_garden_waters(user_id, pot_id, day, seq, watered_at)` — (user_id, day, seq) 유일(같은 순간 두 번 눌러도 한 방울). 단계·도감·뱃지는 저장하지 않고 이 기록으로 계산합니다. 시각은 시간대 없는 UTC로 적습니다.
+- 만개한 뒤 남아 있는 꽃: `app_daily_pause_garden_kept(user_id PK, pot_id, chosen_at)` — 사람마다 한 줄. `chosen_at`은 「계속 키우기」를 고른 시각(비면 아직 안 고름)이고, 새 씨앗을 심으려고 화분을 비우면 지웁니다.
 - 화분 꾸미기: `app_daily_pause_garden_prefs(user_id PK, pot_style, updated_at)` — 고른 화분 디자인만 저장합니다(사람마다 한 줄). 어떤 화분이 열렸는지는 저장하지 않고 뱃지로 계산합니다.
 - 전시관: `app_daily_pause_garden_showcase(user_id PK, showcase_id 유일, nickname, nickname_key 유일, is_on, flowers, created_at, updated_at)` — 켠 사람만 목록에 나옵니다. `app_daily_pause_garden_hearts(viewer_id, owner_id, day, created_at)` — (viewer_id, owner_id, day) 유일(한 화분에 하루 한 번).
 - 장식: `app_daily_pause_garden_decor_piece(id, user_id, seq, decor_id, price, origin_owned_id, placed, place_seq, x, y, flip, angle, acquired_at, updated_at)` — 가진 장식 하나 = 한 줄. 위치·모양·놓았는지가 장식마다 붙습니다. (user_id, seq)·origin_owned_id 유일.
 - 옛 장식 표(지금은 읽기만 함, 처음 읽을 때 위 표로 옮김): `app_daily_pause_garden_decor_owned(user_id, seq, decor_id, price, acquired_at)` — 교환 한 번 = 한 줄, (user_id, seq)·(user_id, decor_id) 유일. `app_daily_pause_garden_decor_layout(user_id PK, soil, ground, air, updated_at)` — 놓은 장식. `app_daily_pause_garden_decor_pos(user_id PK, soil_x, soil_y, ground_x, ground_y, air_x, air_y, updated_at)` — 옮겨 둔 장식 위치(비면 기본 위치). `app_daily_pause_garden_decor_pose(user_id PK, soil_flip, soil_angle, ground_flip, ground_angle, air_flip, air_angle, updated_at)` — 장식 좌우 반전·각도(비면 뒤집지 않음·0도).
 - 미션: `app_daily_pause_garden_missions(user_id, day, mission_id, slot, target, claimed_at)` — (user_id, day, mission_id, slot)·(user_id, day, mission_id, target) 유일(같은 미션 두 번 수령 불가). `app_daily_pause_activity(user_id, day, kind)` — 오늘 운세·테스트를 했는지 표시, 30일 지나면 지움.
   - 물 기록의 `pot_id`에는 외래키를 걸지 않았습니다. 팀 E2E 초기화(`resetTestDb`)가 외래키 검사를 켠 채 표를 만든 순서대로 비우기 때문입니다.
+- 지난 운세: `app_daily_pause_history(user_id, day, kind, slot, data, created_at)` — (user_id, day, kind, slot) 유일, `app_daily_pause_history_pref(user_id PK, is_on, updated_at)`. 본인이 켠 사람 것만 남기고, 1년 지난 기록은 그 사람이 새로 남길 때 지웁니다.
 - 새로 저장할 때 30일 지난 타로 기록을 함께 지웁니다(쉼 화분은 성장 기록이라 지우지 않음, 한 사람 하루 최대 10줄).
-- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·미션·활동·화분 꾸미기·전시·하트·장식(새 표와 옛 표 모두) 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
+- 회원 삭제 때 지울 수 있게 `db.purge_user_data(user_id)`를 둡니다(타로·화분·물·계속 키우는 꽃·미션·활동·화분 꾸미기·전시·하트·장식(새 표와 옛 표 모두)·지난 운세 기록 모두). 팀 포털에 서비스별 삭제 훅이 생기면 여기에 등록하면 됩니다(지금은 `users.id`를 재사용하지 않아 기록이 섞이지 않습니다).
 
 ## 운세 기간: 오늘 · 주간 · 월간
 - 타로도 같은 기간을 고를 수 있습니다. 기간마다 덱을 따로 섞고, 처음 고른 자리를 그 기간이 끝날 때까지 잠급니다. 표를 바꾸지 않으려고 잠금 표의 주제 칸에 `work:week`처럼 기간을 붙여 적습니다. 주간·월간 카드도 뽑은 날의 「오늘의 카드 뽑기」 미션으로 칩니다.
@@ -63,6 +66,12 @@
 - 화면: 생일 입력 아래 [오늘 | 이번 주 | 이번 달]과 [이번 | 다음] 단추, 주간 막대 7칸, 월간 달력(`PeriodViews.jsx`). 결과를 본 뒤에는 단추만 눌러도 같은 생일로 다시 보여 줍니다. 어느 기간을 봐도 쉼 화분 「오늘의 운세 보기」 미션이 완료됩니다.
 - 막대·달력의 날짜를 누르면 그날 총운, 힘내기/쉬어 가기 표시, 흐름 한 줄, (사주) 그날 관계 설명이 열립니다. 다시 누르면 닫힙니다. 날짜 칸에 이미 오는 값만 쓰므로 API 변경은 없습니다.
 
+## 지난 운세 다시 보기
+- 머리말 아래 「지난 운세」로 달력을 엽니다(`HistoryView.jsx`, 탭 자리에 바꿔 보여 줌). 요청은 `history`(`month`), `history_day`(`day`), `history_set`(`is_on`), `history_delete`(`day` 또는 `all: true`)입니다. AI를 새로 부르지 않습니다.
+- **본인이 켜야 저장**합니다(기본 꺼짐). 「오늘」 결과만 남기고 주간·월간은 남기지 않습니다. 별자리·사주는 그날 처음 본 점수 네 개, 타로는 새로 뽑은 카드(번호·방향)와 글입니다.
+- 생년월일·별자리 이름·일주와 별자리·사주의 AI 글은 저장하지 않습니다. 다만 점수는 날짜와 별자리(일주)로 정해지므로 여러 날을 모으면 거꾸로 짐작할 수 있습니다. 그래서 점수도 개인 기록으로 보고 본인에게만 돌려주며, 켜기 전에 화면에서 알립니다.
+- `tarot_today`로 다시 볼 때는 기록을 새로 만들지 않습니다. 타로 탭은 열기만 해도 이 요청을 보내서, 만들면 지운 기록이 되살아납니다.
+
 ## 총운 100점
 - 총운만 **30~100점**, 일·관계·휴식은 별 5개(1~5) 그대로입니다. 바닥을 30점에 둔 것은 '최악의 날'을 만들지 않으려는 것입니다.
 - **별자리**: `30 + (0~35) + (0~35)`. 두 값을 더해 가운데가 흔하고 양 끝은 드뭅니다(10년치 점검: 90점 이상 약 5%, 44점 이하 약 9%).
@@ -71,6 +80,12 @@
 - **5단계**: 90~ 아주 좋음, 75~ 좋음, 60~ 보통, 45~ 숨 고르기, 30~ 쉬어 가기. 서버가 `scores.overall_grade`·`overall_label`, 기간 날짜마다 `days[].grade`·`label`을 계산해 보냅니다(pydantic `computed_field`, 저장 안 함). 화면은 단계 규칙을 따로 갖지 않습니다.
 - AI에게는 `총운 82/100 (좋음), 일 4/5, …`처럼 줍니다. AI 실패 시 기본 문장은 단계별 5종(가장 낮은 단계도 '나를 돌보는 날' 말투).
 - 화면: 결과 카드에 「59/100 숨 고르기」와 가로 막대(`role="meter"`, testid `daily-pause-fortune-overall`), 주간 막대 높이는 100점 비율, 월간 달력은 5단계 색.
+
+## 만개한 뒤: 계속 키우기 · 새 씨앗
+- **보상은 만개하는 물 한 방울(`garden_water`)에서 모두 줍니다**: 도감, 뱃지, 화분 개방, 포인트. 그 순간 `garden_pots.collected_at`을 적고, 나머지는 이 값으로 계산합니다. 꽃은 화분에 남습니다.
+- 그다음 「이 꽃 계속 키우기」(`garden_keep`)와 「새 씨앗 심기」(`garden_collect`, 한 번 더 확인)를 고릅니다. 고르기 전에는 물을 받지 않습니다(`bloomed`).
+- 계속 키우는 동안 하루 한도 안에서 물을 줄 수 있지만 포인트와 단계는 오르지 않습니다. 화면에는 「함께한 지 N일 · 만개 뒤 물 N번」이 나옵니다(`pot.kept_days`, `pot.extra_waters`).
+- 이 기능 전에 만개해 두고 담지 않은 화분은 화분 상태를 처음 불러올 때 같은 보상을 받습니다.
 
 ## 쉼 화분 전시관
 친구 화분을 몰래 보는 대신, **내가 켠 사람만** 화분을 전시하고 전시된 화분은 포털 로그인 사용자 모두가 봅니다. 「쉼 화분」 탭 위 [내 화분 | 전시관] 단추로 오갑니다.

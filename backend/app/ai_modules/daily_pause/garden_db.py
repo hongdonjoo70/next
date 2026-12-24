@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from . import garden as g
 from .clock import KST
-from .db import Activity, GardenMission, GardenPot, GardenPref, GardenWater, TarotDraw, service_session
+from .db import Activity, GardenKept, GardenMission, GardenPot, GardenPref, GardenWater, TarotDraw, service_session
 from .portal_usage import PortalService
 from .tarot_cards import TOPICS
 
@@ -36,6 +36,10 @@ class PotState:
     cheer: str  # 화분 아래 응원 글귀
     meaning: Optional[str]  # 꽃말: 만개했을 때만 (마지막 선물로 보여 준다)
     meaning_line: Optional[str]
+    # 만개 뒤 계속 키우기 (§23)
+    kept: bool = False  # 「계속 키우기」를 골랐는지. 만개했는데 False면 화면이 선택지를 보여 준다
+    kept_days: Optional[int] = None  # 만개한 날을 1일째로 센 날수
+    extra_waters: int = 0  # 만개 뒤에 준 물 (포인트·단계에는 쓰지 않음)
 
 
 @dataclass
@@ -107,17 +111,39 @@ def _kst_day(utc_naive: datetime) -> date:
 
 
 def _active_pot(session: Session, user_id: int) -> Optional[GardenPot]:
-    return (
+    """화분에 지금 있는 꽃: 자라는 중인 화분, 없으면 만개한 채 남아 있는 화분(§23)."""
+    growing = (
         session.query(GardenPot)
         .filter(GardenPot.user_id == user_id, GardenPot.collected_at.is_(None))
         .order_by(GardenPot.pot_no.desc())
         .first()
     )
+    if growing is not None:
+        return growing
+    kept = session.get(GardenKept, user_id)
+    return session.get(GardenPot, kept.pot_id) if kept else None
+
+
+def _pot_waters(session: Session, pot: GardenPot) -> int:
+    return session.query(func.count(GardenWater.id)).filter(GardenWater.pot_id == pot.id).scalar() or 0
 
 
 def _drops(session: Session, pot: GardenPot) -> int:
-    n = session.query(func.count(GardenWater.id)).filter(GardenWater.pot_id == pot.id).scalar() or 0
-    return min(n, g.BLOOM_DROPS)
+    return min(_pot_waters(session, pot), g.BLOOM_DROPS)
+
+
+def _settle_bloom(session: Session, user_id: int, pot: Optional[GardenPot], now: datetime) -> bool:
+    """만개한 화분을 도감에 담되 꽃은 화분에 남긴다 (§23). 이미 담았거나 덜 자랐으면 아무것도 하지 않는다.
+
+    도감·뱃지·화분 개방·포인트는 모두 collected_at으로 계산하므로, 이 한 칸을 적으면 보상이 전부 주어진다.
+    선택을 미뤄도 보상은 미뤄지지 않게, 고르는 순간이 아니라 만개하는 순간에 부른다.
+    """
+    if pot is None or pot.collected_at is not None or _drops(session, pot) < g.BLOOM_DROPS:
+        return False
+    pot.collected_at = _utc_naive(now)
+    session.add(GardenKept(user_id=user_id, pot_id=pot.id))
+    session.flush()
+    return True
 
 
 def _today_waters(session: Session, user_id: int, today: date) -> int:
@@ -174,6 +200,19 @@ def set_pot_style(
         session.flush()
         name = g.POT_STYLE_BY_ID[style_id].name
         return Outcome(True, None, _snapshot(session, user_id, now, portal, f"{name}에 옮겨 심었어요."))
+
+
+def _badges(session: Session, user_id: int) -> list[g.Badge]:
+    return g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})
+
+
+def _rewards(before: list[g.Badge], snap: GardenSnapshot) -> tuple[list[g.Badge], list[str]]:
+    """만개 전 뱃지와 견줘 새로 생긴 뱃지와 새로 열린 화분(표 순서대로)."""
+    had, had_pots = {b.id for b in before}, _unlocked_ids(before)
+    return (
+        [b for b in snap.badges if b.id not in had],
+        [st.style.id for st in snap.pot_styles if st.unlocked and st.style.id not in had_pots],
+    )
 
 
 # ---------- 뱃지 통계 (§13-12) ----------
@@ -314,8 +353,10 @@ def _snapshot(
 
     pot = None
     if pot_row is not None:
-        drops = _drops(session, pot_row)
+        waters = _pot_waters(session, pot_row)
+        drops = min(waters, g.BLOOM_DROPS)
         stage = g.stage_of(drops)
+        kept = session.get(GardenKept, user_id)
         name_hidden = pot_row.seed_kind == "random" and stage.index < g.BLOOM_STAGE
         bloomed_now = stage.index == g.BLOOM_STAGE
         flower = g.FLOWERS[pot_row.flower]
@@ -326,15 +367,18 @@ def _snapshot(
             flower_name=None if name_hidden else flower.name,
             drops=drops,
             stage=stage,
-            cheer=g.cheer_for(user_id, pot_row.pot_no, drops),
+            cheer=g.cheer_for(user_id, pot_row.pot_no, waters),
             meaning=flower.meaning if bloomed_now else None,
             meaning_line=flower.line if bloomed_now else None,
+            kept=bool(kept and kept.chosen_at),
+            kept_days=(today - _kst_day(pot_row.collected_at)).days + 1 if pot_row.collected_at else None,
+            extra_waters=waters - drops,
         )
 
     if message is None:
         if pot is None:
             message = g.pick_message(today, "no_pot")
-        elif pot.stage.index == g.BLOOM_STAGE:
+        elif pot.stage.index == g.BLOOM_STAGE and not pot.kept:
             message = g.bloom_message(pot.flower_name or "")
         elif today_waters >= g.DAILY_LIMIT and not g.water_test_mode():
             message = g.pick_message(today, "daily_limit")
@@ -344,6 +388,8 @@ def _snapshot(
             message = g.pick_message(today, "first_today")
         elif left == 0:
             message = g.pick_message(today, "no_water")
+        elif pot.kept:
+            message = g.pick_message(today, "kept")
         else:
             message = g.pick_message(today, "growing")
 
@@ -366,8 +412,15 @@ def _snapshot(
 
 
 def get_garden(user_id: int, now: datetime, portal: Portal = None, core_database_url: Optional[str] = None) -> GardenSnapshot:
-    with service_session(core_database_url) as session:
-        return _snapshot(session, user_id, now, portal)
+    try:
+        with service_session(core_database_url) as session:
+            # §23 이전에 만개해 두고 아직 담지 않은 화분은 처음 열 때 여기서 보상을 받는다.
+            _settle_bloom(session, user_id, _active_pot(session, user_id), now)
+            return _snapshot(session, user_id, now, portal)
+    except IntegrityError:
+        # 창 두 개가 동시에 처음 연 경우: 다른 쪽이 이미 담았으니 그 결과를 읽기만 한다.
+        with service_session(core_database_url) as session:
+            return _snapshot(session, user_id, now, portal)
 
 
 def plant(
@@ -406,7 +459,9 @@ def water(user_id: int, now: datetime, portal: Portal = None, core_database_url:
             if pot is None:
                 return Outcome(False, "no_pot", _snapshot(session, user_id, now, portal))
             before = g.stage_of(_drops(session, pot))
-            if before.index == g.BLOOM_STAGE:
+            kept = session.get(GardenKept, user_id)
+            # 만개한 뒤에는 「계속 키우기」를 고른 꽃에만 물을 준다: 고르기 전에 물을 헛되이 쓰지 않게.
+            if before.index == g.BLOOM_STAGE and not (kept and kept.chosen_at):
                 return Outcome(False, "bloomed", _snapshot(session, user_id, now, portal))
             done_today = _today_waters(session, user_id, today)
             if done_today >= g.DAILY_LIMIT and not g.water_test_mode():
@@ -420,9 +475,16 @@ def water(user_id: int, now: datetime, portal: Portal = None, core_database_url:
             session.flush()
             after = g.stage_of(_drops(session, pot))
             stage_up = after.index > before.index
+            # 보상은 만개하는 이 한 방울에서 모두 준다 (§23). 견줄 뱃지는 도감에 담기 전에 읽어 둔다.
+            blooming = stage_up and after.index == g.BLOOM_STAGE
+            had = _badges(session, user_id) if blooming else []
+            if blooming:
+                _settle_bloom(session, user_id, pot, now)
             # 단계가 오른 순간에는 그 단계 인사를 한다 (만개는 _snapshot이 꽃 이름으로 인사).
             message = g.STAGE_UP.get(after.index) if stage_up else None
-            return Outcome(True, None, _snapshot(session, user_id, now, portal, message), stage_up=stage_up)
+            snap = _snapshot(session, user_id, now, portal, message)
+            new_badges, new_pots = _rewards(had, snap) if blooming else ([], [])
+            return Outcome(True, None, snap, stage_up=stage_up, new_badges=new_badges, new_pot_styles=new_pots)
     except IntegrityError:
         # 거의 동시에 두 번 눌러 같은 seq를 쓰려다 막힌 쪽: 다른 쪽 물이 이미 들어갔으니 한 방울만 인정한다.
         return Outcome(False, "duplicate", get_garden(user_id, now, portal, core_database_url))
@@ -473,21 +535,31 @@ def claim(
         return Outcome(False, "claimed", get_garden(user_id, now, portal, core_database_url))
 
 
+def keep(user_id: int, now: datetime, portal: Portal = None, core_database_url: Optional[str] = None) -> Outcome:
+    """만개한 꽃을 계속 키우기로 고른다 (§23). 보상은 만개할 때 이미 받았으므로 선택만 적는다."""
+    return _after_bloom(user_id, now, portal, core_database_url, leave=False)
+
+
 def collect(user_id: int, now: datetime, portal: Portal = None, core_database_url: Optional[str] = None) -> Outcome:
-    """만개한 화분을 도감에 담는다. 이번에 새로 생긴 뱃지를 함께 돌려준다."""
+    """새 씨앗을 심으려고 화분을 비운다 (§23). 꽃은 만개할 때 이미 도감에 담겨 있다."""
+    return _after_bloom(user_id, now, portal, core_database_url, leave=True)
+
+
+def _after_bloom(user_id: int, now: datetime, portal: Portal, core_database_url: Optional[str], leave: bool) -> Outcome:
     with service_session(core_database_url) as session:
         pot = _active_pot(session, user_id)
         if pot is None:
             return Outcome(False, "no_pot", _snapshot(session, user_id, now, portal))
         if _drops(session, pot) < g.BLOOM_DROPS:
             return Outcome(False, "not_bloomed", _snapshot(session, user_id, now, portal))
-        before_badges = g.badges_for({f: d for f, (d, _) in _first_bloomed(session, user_id).items()})
-        before = {b.id for b in before_badges}
-        before_pots = _unlocked_ids(before_badges)
+        _settle_bloom(session, user_id, pot, now)  # 화면을 새로 열지 않고 누른 §23 이전 화분도 보상을 놓치지 않게
+        row = session.get(GardenKept, user_id)
         name = g.FLOWERS[pot.flower].name
-        pot.collected_at = _utc_naive(now)
+        if leave:
+            session.delete(row)
+            message = f"{g.subject(name)} 도감에 남아 있어요. 새 씨앗을 심어 볼까요?"
+        else:
+            row.chosen_at = row.chosen_at or _utc_naive(now)
+            message = f"{g.subject(name)} 앞으로도 여기 있을게요. 물도 계속 줄 수 있어요."
         session.flush()
-        snap = _snapshot(session, user_id, now, portal, f"{g.subject(name)} 도감에 담겼어요. 새 씨앗을 심어 볼까요?")
-        # 새 뱃지와 함께 새로 열린 화분도 알려 준다 (표 순서대로)
-        new_pots = [st.style.id for st in snap.pot_styles if st.unlocked and st.style.id not in before_pots]
-        return Outcome(True, None, snap, new_badges=[b for b in snap.badges if b.id not in before], new_pot_styles=new_pots)
+        return Outcome(True, None, _snapshot(session, user_id, now, portal, message))

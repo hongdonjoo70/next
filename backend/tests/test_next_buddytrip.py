@@ -302,3 +302,73 @@ def test_cache_and_weather_with_fake_api(monkeypatch):
     wx = asyncio.run(public_api.weather(37.5665, 126.978))
     assert wx["temp"] == 5 and wx["text"] == "흐림" and wx["min"] == -1.0 and wx["max"] == 8.0
     assert public_api.to_grid(37.5665, 126.978) == (60, 127)       # 서울시청 격자
+
+
+def test_public_api_error_text_weather_and_place_helpers(monkeypatch):
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", "secret-key-99")
+    assert "1,000번" in public_api.friendly(Exception("22 LIMITED"))
+    assert "1시간" in public_api.friendly(Exception("30 NOT_REGISTERED"))
+    assert "활용신청" in public_api.friendly(Exception("20 ACCESS_DENIED"))
+    msg = public_api.friendly(Exception("99 FAIL secret-key-99"))
+    assert "secret-key-99" not in msg
+
+    assert public_api._xml_error("<returnReasonCode>22</returnReasonCode><returnAuthMsg>LIMIT</returnAuthMsg>") == "22 LIMIT"
+    assert public_api._xml_error("plain garbage") == "응답을 읽을 수 없어요"
+    assert public_api.clean_text("<p>안녕<br/>&amp; &quot;강아지&quot;</p>") == '안녕\n& "강아지"'
+    assert public_api._num("bad") is None
+    assert public_api._num("0") is None
+
+    # describe covers all sky/pty/temperature tip combinations
+    assert public_api.describe({"TMP": "30", "PTY": "0", "SKY": "1", "POP": "10"}, 22, 32)["tip"].startswith("더워요")
+    assert public_api.describe({"TMP": "-2", "PTY": "0", "SKY": "3", "POP": "10"}, -5, 1)["tip"].startswith("추워요")
+    assert public_api.describe({"TMP": "10", "PTY": "1", "SKY": "4", "POP": "80"}, 8, 12)["text"] == "비"
+    assert public_api.describe({"TMP": "2", "PTY": "2", "SKY": "4", "POP": "70"}, 0, 4)["text"] == "비/눈"
+    assert public_api.describe({"TMP": "-1", "PTY": "3", "SKY": "4", "POP": "60"}, -4, 0)["text"] == "눈"
+    assert public_api.describe({"TMP": "18", "PTY": "0", "SKY": "4", "POP": "20"}, 12, 20)["text"] == "흐림"
+
+    # search, region fallback to OLD_AREA, and place aggregation with partial image error
+    calls = []
+
+    async def fake_pet(op, params):
+        calls.append((op, params))
+        if op == "searchKeyword2":
+            return ([{"contentid": "10", "contenttypeid": "39", "title": "멍카페", "addr1": "서울 마포구"}], 1)
+        if op == "areaBasedList2":
+            if "lDongRegnCd" in params:
+                return ([], 0)
+            return ([{"contentid": "20", "contenttypeid": "12", "title": "제주공원", "addr1": "제주특별자치도 제주시"}], 1)
+        if op == "detailCommon2":
+            if params["contentId"] == "missing":
+                return ([], 0)
+            return (
+                [{
+                    "contentid": "20",
+                    "contenttypeid": "12",
+                    "title": "제주공원",
+                    "addr1": "제주특별자치도 제주시",
+                    "firstimage": "https://ex/main.jpg",
+                    "tel": "064-000-0000",
+                    "overview": "<p>넓은&nbsp;잔디</p>",
+                }],
+                1,
+            )
+        if op == "detailPetTour2":
+            return ([{"acmpyTypeCd": "전구역 동반가능", "acmpyPsblCpam": "전견종"}], 1)
+        if op == "detailImage2":
+            return ([{"originimgurl": "https://ex/main.jpg"}, {"originimgurl": "https://ex/sub.jpg"}], 2)
+        return ([], 0)
+
+    monkeypatch.setattr(public_api, "call_pet", fake_pet)
+
+    searched = asyncio.run(public_api.search("멍카페", "39"))
+    assert searched[0]["title"] == "멍카페"
+
+    reg = asyncio.run(public_api.region("50", "12", 1))
+    assert reg["total"] == 1
+    assert any(params.get("areaCode") == 39 for op, params in calls if op == "areaBasedList2")
+
+    detail = asyncio.run(public_api.place("20"))
+    assert detail["overview"] == "넓은 잔디"
+    assert detail["photos"] == ["https://ex/main.jpg", "https://ex/sub.jpg"]
+    assert detail["pet"]["zone"] == "전구역 동반가능"
+    assert asyncio.run(public_api.place("missing")) is None

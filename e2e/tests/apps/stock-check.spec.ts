@@ -123,6 +123,30 @@ test.describe('주식 판단 훈련 (stock-check)', () => {
     await expect(page.getByTestId('fallback-back-to-dashboard-btn')).toBeVisible();
   });
 
+  test('AI 이용이 몰리면 글을 지우지 않고 다시 눌러 달라고 안내한다', async ({ page }) => {
+    const pattern = '**/api/ai-apps/app-03/**';
+    await page.route(pattern, (route) =>
+      route.fulfill({
+        status: 429,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: '지금 AI 이용이 몰려 처리하지 못했습니다.' }),
+      })
+    );
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId(`${ID}-tab-check`).click();
+    await page.getByTestId(`${ID}-input`).fill('한빛전자 2025년 매출 5,000억 달성');
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-error`)).toContainText('AI 이용이 몰려');
+    await expect(page.getByTestId('service-error-fallback')).toHaveCount(0);
+    await expect(page.getByTestId(`${ID}-input`)).toHaveValue('한빛전자 2025년 매출 5,000억 달성');
+
+    // 한도가 풀린 뒤 그대로 다시 누르면 안내가 사라지고 결과가 나옴
+    await page.unroute(pattern);
+    await page.getByTestId(`${ID}-submit`).click();
+    await expect(page.getByTestId(`${ID}-grade`)).toHaveText(['일치']);
+    await expect(page.getByTestId(`${ID}-error`)).toHaveCount(0);
+  });
+
   // === 캡처 업로드 (§17) ===
   test('캡처를 올리면 글자를 옮겨 입력 칸에 채우고, 고친 뒤 체크할 수 있다', async ({ page }) => {
     await page.getByTestId(`service-icon-${SLUG}`).first().click();

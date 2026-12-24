@@ -67,7 +67,20 @@ class GardenPot(DailyPauseBase):
     flower: Mapped[str] = mapped_column(String(32), nullable=False)
     # SQLite는 시간대를 저장하지 않아, 시각은 모두 '시간대 없는 UTC'로 통일해 적는다.
     planted_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
-    collected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 비어 있으면 지금 키우는 화분
+    collected_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 도감에 담긴 시각 = 만개한 시각 (§23). 비어 있으면 자라는 중
+
+
+class GardenKept(DailyPauseBase):
+    """만개한 뒤에도 화분에 남아 있는 꽃 (§23). 사람마다 한 줄, 새 씨앗을 심으려고 화분을 비우면 지운다.
+
+    화분 표에 칸을 더하지 않고 따로 둔 이유: create_all은 이미 만들어진 표를 바꾸지 못한다.
+    """
+
+    __tablename__ = "app_daily_pause_garden_kept"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pot_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    chosen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)  # 「계속 키우기」를 고른 시각. 비면 아직 안 고름
 
 
 class GardenWater(DailyPauseBase):
@@ -265,6 +278,31 @@ class GardenDecorPiece(DailyPauseBase):
     updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
 
+class HistoryPref(DailyPauseBase):
+    """지난 운세를 남길지 (§22). 줄이 없으면 꺼짐: 본인이 켜야만 저장한다."""
+
+    __tablename__ = "app_daily_pause_history_pref"
+
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    is_on: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)  # 시간대 없는 UTC
+
+
+class History(DailyPauseBase):
+    """그날 본 결과 한 개 = 한 줄 (§22). 점수나 카드만 적고 생년월일·별자리 이름·일주는 적지 않는다."""
+
+    __tablename__ = "app_daily_pause_history"
+    __table_args__ = (UniqueConstraint("user_id", "day", "kind", "slot"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)  # 한국 날짜
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # "zodiac" / "saju" / "tarot"
+    slot: Mapped[str] = mapped_column(String(24), nullable=False, default="")  # 타로만 "주제:방식"
+    data: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 def _normalize_pg(url: str) -> str:
     """postgres:// 와 postgresql:// 주소를 설치된 드라이버(psycopg 3)용으로 바꾼다. 그 밖의 주소는 그대로 둔다.
 
@@ -398,6 +436,7 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         # 물 기록이 화분을 가리키므로 물을 먼저 지운다.
         removed += session.query(GardenWater).filter(GardenWater.user_id == user_id).delete()
         removed += session.query(GardenPot).filter(GardenPot.user_id == user_id).delete()
+        removed += session.query(GardenKept).filter(GardenKept.user_id == user_id).delete()
         removed += session.query(GardenMission).filter(GardenMission.user_id == user_id).delete()
         removed += session.query(Activity).filter(Activity.user_id == user_id).delete()
         removed += session.query(GardenPref).filter(GardenPref.user_id == user_id).delete()
@@ -414,6 +453,9 @@ def purge_user_data(user_id: int, core_database_url: Optional[str] = None) -> in
         removed += session.query(GardenDecorPos).filter(GardenDecorPos.user_id == user_id).delete()
         removed += session.query(GardenDecorPose).filter(GardenDecorPose.user_id == user_id).delete()
         removed += session.query(GardenDecorPiece).filter(GardenDecorPiece.user_id == user_id).delete()
+        # 지난 운세 기록과 켜기 설정 (§22)
+        removed += session.query(History).filter(History.user_id == user_id).delete()
+        removed += session.query(HistoryPref).filter(HistoryPref.user_id == user_id).delete()
         return removed
 
 

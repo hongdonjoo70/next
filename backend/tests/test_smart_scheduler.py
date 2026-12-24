@@ -565,6 +565,76 @@ def test_smart_scheduler_handler_validation_and_actions(client):
     assert client.post("/api/ai-apps/app-05/run", json={"action": "delete_item", "item_id": 99999}, headers=headers).status_code == 404
     assert client.post("/api/ai-apps/app-05/run", json={"action": "nope"}, headers=headers).status_code == 400
     assert client.post("/api/ai-apps/app-05/run", json={"action": "list_items"}, headers=headers).status_code == 200
-    assert client.post("/api/ai-apps/app-05/run", json={"action": "search_places", "query": ""}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "search_place", "query": ""}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "search_place", "query": "스타벅스"}, headers=headers).status_code == 200
+
+    # Length & field validation errors
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "create_from_memo", "memo_text": "가" * 2001}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": "bad"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "delete_item", "item_id": "bad"}, headers=headers).status_code == 400
+
+    # Create two items, test update_item validations + explicit place fields + merge_items
+    c1 = client.post("/api/ai-apps/app-05/run", json={"action": "create_from_memo", "memo_text": "내일 오후 2시 치과 예약"}, headers=headers).json()["result"]["created"]
+    c2 = client.post("/api/ai-apps/app-05/run", json={"action": "create_from_memo", "memo_text": "내일 오후 2시 서울치과 방문"}, headers=headers).json()["result"]["created"]
+    id1, id2 = c1["id"], c2["id"]
+
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": id1, "status": "잘못된상태"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": id1, "target_date": "2026-02-30"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": id1, "target_date": "bad"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": id1, "target_time": "25:99"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": id1, "target_time": "bad"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": id1, "todo_title": "   "}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": id1, "memo_text": "   "}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "update_item", "item_id": id1, "memo_text": "가" * 2001}, headers=headers).status_code == 400
+
+    # Update item 2 with explicit place info, then merge into item 1 (which has empty place)
+    upd2 = client.post(
+        "/api/ai-apps/app-05/run",
+        json={
+            "action": "update_item",
+            "item_id": id2,
+            "target_date": "2026-12-25",
+            "target_time": "9:30",
+            "todo_title": "서울치과 정기검진",
+            "place_name": "서울치과",
+            "place_phone": "02-555-1234",
+            "place_address": "서울시 강남구",
+            "place_category": "병원",
+            "place_link": "https://place.map.kakao.com/99",
+            "memo_text": "서울치과 정기검진 메모 수정",
+            "reanalyze": True,
+        },
+        headers=headers,
+    )
+    assert upd2.status_code == 200
+    assert upd2.json()["result"]["updated"]["target_time"] == "09:30"
+    assert upd2.json()["result"]["updated"]["place_name"] == "서울치과"
+
+    # Merge validation errors
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "merge_items", "item_ids": "bad"}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "merge_items", "item_ids": [id1]}, headers=headers).status_code == 400
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "merge_items", "item_ids": [id1, 99999]}, headers=headers).status_code == 404
+    assert client.post("/api/ai-apps/app-05/run", json={"action": "merge_items", "item_ids": [id1, id2], "status": "bad"}, headers=headers).status_code == 400
+
+    # Valid merge inheriting place info
+    merged = client.post(
+        "/api/ai-apps/app-05/run",
+        json={
+            "action": "merge_items",
+            "item_ids": [id1, id2],
+            "primary_id": id1,
+            "target_date": "2026-12-26",
+            "target_time": "14:00",
+            "status": "완료",
+            "todo_title": "치과 통합 일정",
+        },
+        headers=headers,
+    )
+    assert merged.status_code == 200
+    m_res = merged.json()["result"]
+    assert m_res["removed_ids"] == [id2]
+    assert m_res["merged"]["place_name"] == "서울치과"
+    assert m_res["merged"]["todo_title"] == "치과 통합 일정"
+
 
 

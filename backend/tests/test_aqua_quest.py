@@ -1,5 +1,10 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
 import pytest
 
+from app.ai_modules.aqua_quest import ai_generator
 from app.ai_modules.aqua_quest.db import reset_aqua_quest_engine
 from app.ai_modules.aqua_quest.stages import get_preset_stages, is_stage_solvable
 
@@ -311,3 +316,310 @@ def test_aqua_quest_clear_vs_fail_complexity_progression(client):
 
     # dry_steps gameover grants higher water/oasis density compared to clear (normalized for board size)
     assert _water_ratio(st_fail_dry) > _water_ratio(st_clear)
+
+
+def test_ai_generator_uses_deterministic_solvable_fallback_when_provider_fails(monkeypatch):
+    class FakeClient:
+        provider = "test-provider"
+        default_model = "test-model"
+
+        async def chat_completion(self, **_kwargs):
+            raise RuntimeError("provider unavailable")
+
+    client = FakeClient()
+    monkeypatch.setattr(ai_generator, "get_openai_client", lambda: client)
+    monkeypatch.setattr(
+        ai_generator,
+        "get_settings",
+        lambda: SimpleNamespace(OPENAI_MOCK_MODE=False),
+    )
+    args = {
+        "next_stage_number": 3,
+        "outcome": "gameover",
+        "current_difficulty": "normal",
+        "death_reason": "dry_steps",
+        "user_id": 42,
+        "custom_comment": "안전한 물길을 늘려 주세요",
+    }
+
+    stage, provider, model = asyncio.run(ai_generator.generate_ai_next_stage(**args))
+    repeated_stage, _, _ = asyncio.run(ai_generator.generate_ai_next_stage(**args))
+
+    assert (provider, model) == ("test-provider", "test-model")
+    assert stage == repeated_stage
+    assert stage["stage_number"] == 3
+    assert stage["difficulty"] == "easy"
+    assert "안전한 물길을 늘려 주세요" in stage["ai_note"]
+    assert is_stage_solvable(stage, max_dry=10)
+
+
+def test_ai_generator_falls_back_when_provider_returns_invalid_json(monkeypatch):
+    class FakeClient:
+        provider = "test-provider"
+        default_model = "test-model"
+
+        async def chat_completion(self, **_kwargs):
+            return "스테이지 정보는 {잘못된 JSON}"
+
+    monkeypatch.setattr(ai_generator, "get_openai_client", lambda: FakeClient())
+    monkeypatch.setattr(
+        ai_generator,
+        "get_settings",
+        lambda: SimpleNamespace(OPENAI_MOCK_MODE=False),
+    )
+
+    stage, _, _ = asyncio.run(
+        ai_generator.generate_ai_next_stage(
+            next_stage_number=2,
+            outcome="clear",
+            current_difficulty="easy",
+            user_id=7,
+        )
+    )
+
+    assert stage["title"].startswith("AI Stage 2")
+    assert is_stage_solvable(stage, max_dry=10)
+
+
+def test_ai_generator_preserves_user_adjustments_against_ai_counts(monkeypatch):
+    response = {
+        "title": "물길 탐험",
+        "subtitle": "안전한 길을 찾아요",
+        "ai_note": "새로운 스테이지입니다.",
+        "rows": 10,
+        "cols": 99,
+        "enemy_count": 1,
+        "treasure_count": 3,
+        "wall_clusters": 1,
+        "wall_cluster_size": "small",
+        "extra_oases": 50,
+        "layout_seed": 12345,
+    }
+
+    class FakeClient:
+        provider = "test-provider"
+        default_model = "test-model"
+
+        async def chat_completion(self, **_kwargs):
+            return json.dumps(response, ensure_ascii=False)
+
+    monkeypatch.setattr(ai_generator, "get_openai_client", lambda: FakeClient())
+    monkeypatch.setattr(
+        ai_generator,
+        "get_settings",
+        lambda: SimpleNamespace(OPENAI_MOCK_MODE=False),
+    )
+
+    stage, _, _ = asyncio.run(
+        ai_generator.generate_ai_next_stage(
+            next_stage_number=2,
+            outcome="clear",
+            current_difficulty="normal",
+            enemy_count_adj="increase",
+            obstacle_count_adj="increase",
+            obstacle_size_adj="large",
+            prey_count_adj="boost",
+            custom_comment="코브라와 먹이를 충분히 배치해 주세요",
+        )
+    )
+
+    assert stage["rows"] == 20
+    assert stage["cols"] == 26
+    assert len(stage["enemies"]) >= 5
+    assert len(stage["treasures"]) >= 13
+    assert "코브라와 먹이를 충분히 배치해 주세요" in stage["ai_note"]
+    assert is_stage_solvable(stage, max_dry=10)
+
+
+def test_aqua_quest_handler_record_result_and_ai_generator_branches(client, monkeypatch):
+    headers = _register_and_login(client, "aqua_extra_player")
+
+    # record_result with auto-classified outcomes + unknown action
+    rec_easy = client.post(
+        "/api/ai-apps/app-08/run",
+        json={
+            "action": "record_result",
+            "stage_number": 1,
+            "stage_title": "Stage 1",
+            "difficulty": "easy",
+            "cleared": True,
+            "elapsed_seconds": 12.0,
+            "target_clear_seconds": 45.0,
+            "max_dry_steps": 4,
+            "retries": 0,
+            "treasures_collected": 4,
+            "treasures_total": 4,
+        },
+        headers=headers,
+    )
+    assert rec_easy.status_code == 200
+    assert rec_easy.json()["result"]["outcome"] == "easy_clear"
+
+    rec_hard = client.post(
+        "/api/ai-apps/app-08/run",
+        json={
+            "action": "record_result",
+            "stage_number": 2,
+            "cleared": True,
+            "elapsed_seconds": 70.0,
+            "target_clear_seconds": 45.0,
+            "max_dry_steps": 9,
+            "retries": 2,
+        },
+        headers=headers,
+    )
+    assert rec_hard.status_code == 200
+    assert rec_hard.json()["result"]["outcome"] == "hard_clear"
+
+    rec_over = client.post(
+        "/api/ai-apps/app-08/run",
+        json={
+            "action": "record_result",
+            "stage_number": 2,
+            "cleared": False,
+            "death_reason": "time_out",
+        },
+        headers=headers,
+    )
+    assert rec_over.status_code == 200
+    assert rec_over.json()["result"]["outcome"] == "gameover"
+
+    bad_act = client.post(
+        "/api/ai-apps/app-08/run",
+        json={"action": "unknown_action"},
+        headers=headers,
+    )
+    assert bad_act.status_code == 200
+    assert "지원하지 않는 action" in bad_act.json()["result"]["error"]
+
+    # classify_stage_outcome & compute_adaptation_plan edge branches
+    assert ai_generator.classify_stage_outcome(
+        cleared=True, elapsed_seconds=35.0, target_clear_seconds=45.0, max_dry_steps=7, retries=1
+    ) == "clear"
+    for reason in ("water_evaporated", "time_out", None):
+        plan = ai_generator.compute_adaptation_plan(
+            outcome="gameover", current_difficulty="normal", death_reason=reason, prey_count_adj="increase"
+        )
+        assert plan["next_difficulty"] == "easy"
+        assert "먹이 수 증가" in plan["applied_tags"]
+
+    # _extract_json_block empty/no-braces
+    assert ai_generator._extract_json_block("") is None
+    assert ai_generator._extract_json_block("plain text") is None
+
+    # Non-mock LLM returning decrease clamps & explicit grid path
+    preset1 = get_preset_stages()[0]
+    explicit_reply = json.dumps(
+        {
+            "title": "직접 그리드 스테이지",
+            "subtitle": "커스텀 격자",
+            "ai_note": "직접 설계",
+            "grid": preset1["grid"],
+            "player_start": preset1["player_start"],
+            "treasures": preset1["treasures"],
+            "enemies": preset1["enemies"],
+        },
+        ensure_ascii=False,
+    )
+
+    class FakeClient:
+        provider = "p"
+        default_model = "m"
+
+        def __init__(self, reply):
+            self._reply = reply
+
+        async def chat_completion(self, **_kwargs):
+            return self._reply
+
+    monkeypatch.setattr(ai_generator, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+    monkeypatch.setattr(ai_generator, "get_openai_client", lambda: FakeClient(explicit_reply))
+    st_grid, _, _ = asyncio.run(
+        ai_generator.generate_ai_next_stage(
+            next_stage_number=2,
+            outcome="clear",
+            current_difficulty="easy",
+        )
+    )
+    assert st_grid["title"] == "직접 그리드 스테이지"
+    assert is_stage_solvable(st_grid, max_dry=10)
+
+    # Non-mock decrease clamps
+    dec_reply = json.dumps(
+        {
+            "title": "감소 스테이지",
+            "subtitle": "완화",
+            "ai_note": "완화됨",
+            "enemy_count": 9,
+            "treasure_count": 18,
+            "wall_clusters": 20,
+            "wall_cluster_size": "large",
+        },
+        ensure_ascii=False,
+    )
+    monkeypatch.setattr(ai_generator, "get_openai_client", lambda: FakeClient(dec_reply))
+    st_dec, _, _ = asyncio.run(
+        ai_generator.generate_ai_next_stage(
+            next_stage_number=3,
+            outcome="clear",
+            current_difficulty="normal",
+            enemy_count_adj="decrease",
+            obstacle_count_adj="decrease",
+            prey_count_adj="decrease",
+        )
+    )
+    assert len(st_dec["enemies"]) <= 3
+    assert is_stage_solvable(st_dec, max_dry=10)
+
+
+def test_aqua_quest_stages_solvability_and_repair_edge_cases():
+    from app.ai_modules.aqua_quest import stages
+
+    # is_stage_solvable False branches: undersized grid, non-water start, no treasures, wall treasure, unreachable treasure
+    assert stages.is_stage_solvable({"grid": ["W" * 10] * 10, "player_start": {"r": 1, "c": 1}, "treasures": [{"r": 2, "c": 2}]}) is False
+    dry_grid = ["#" * 20] + ["#" + "." * 18 + "#" for _ in range(18)] + ["#" * 20]
+    assert stages.is_stage_solvable({"grid": dry_grid, "player_start": {"r": 2, "c": 2}, "treasures": [{"r": 5, "c": 5}]}) is False
+
+    w_grid = [list(row) for row in dry_grid]
+    w_grid[2][2] = "W"
+    w_grid[2][3] = "W"
+    w_grid[5][5] = "#"
+    g_str = ["".join(r) for r in w_grid]
+    assert stages.is_stage_solvable({"grid": g_str, "player_start": {"r": 2, "c": 2}, "treasures": []}) is False
+    assert stages.is_stage_solvable({"grid": g_str, "player_start": {"r": 2, "c": 2}, "treasures": [{"r": 5, "c": 5}]}) is False
+    assert stages.is_stage_solvable({"grid": g_str, "player_start": {"r": 2, "c": 2}, "treasures": [{"r": 17, "c": 17}]}) is False
+
+    # validate_and_repair_stage: tiny grid padded to 20x20, wall barrier carved with stepping-stone oases, bad enemy moved
+    walled_grid = ["#" * 20] + ["#" + "." * 18 + "#" for _ in range(18)] + ["#" * 20]
+    walled_rows = [list(r) for r in walled_grid]
+    for r in range(1, 19):
+        walled_rows[r][9] = "#"  # solid vertical barrier isolating right half
+    repaired = stages.validate_and_repair_stage(
+        {
+            "stage_number": 9,
+            "grid": ["".join(r) for r in walled_rows],
+            "player_start": {"r": 2, "c": 2},
+            "treasures": [
+                {"r": 2, "c": 2},    # duplicate of player_start -> skipped
+                {"r": 9, "c": 9},    # sits on '#' -> cleared to '.'
+                {"r": 2, "c": 3},    # sits on 'W' -> cleared to '.'
+                {"r": 17, "c": 17},  # isolated far corner -> forces stepping-stone oasis carving
+            ],
+            "enemies": [
+                {"r": 2, "c": 2, "dir": 0},  # too close to player -> relocated to valid water
+            ],
+            "difficulty": "unknown_diff",
+            "time_limit_seconds": 120,
+        }
+    )
+    assert repaired["rows"] == 20 and repaired["cols"] == 20
+    assert repaired["difficulty"] == "easy"
+    assert repaired["time_limit_seconds"] == 120
+    assert len(repaired["enemies"]) >= 1
+    assert stages.is_stage_solvable(repaired, max_dry=10)
+
+    # Tiny undersized grid with no treasures & no enemies -> auto-repaired with fallback treasure & enemy
+    tiny = stages.validate_and_repair_stage({"grid": ["W."], "treasures": [], "enemies": []})
+    assert tiny["rows"] == 20 and tiny["cols"] == 20
+    assert len(tiny["treasures"]) >= 1
+    assert stages.is_stage_solvable(tiny, max_dry=10)

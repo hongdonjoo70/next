@@ -606,3 +606,163 @@ def test_eda_tool_parser_python_search_and_handler_errors(monkeypatch):
         assert client.post("/api/ai-apps/app-20/run", json={"action": "delete_dataset", "dataset_id": "missing"}, headers=headers).status_code == 400
         assert client.post("/api/ai-apps/app-20/run", json={"action": "init"}, headers=headers).status_code == 200
         assert client.post("/api/ai-apps/app-20/run", json={"action": "clear_all"}, headers=headers).status_code == 400
+
+        # Handler validation + dataset lifecycle (load, preview, column values cache, time config, search save, remove/clear)
+        assert client.post(
+            "/api/ai-apps/app-20/run",
+            json={"action": "load_files", "files": [{"filename": "empty.csv", "content_b64": ""}]},
+            headers=headers,
+        ).status_code == 400
+
+        csv_b64 = base64.b64encode(b"ts,group,val\n10,A,100\n20,B,200\n30,A,300\n").decode("ascii")
+        loaded = client.post(
+            "/api/ai-apps/app-20/run",
+            json={"action": "load_files", "replace": True, "files": [{"filename": "sample.csv", "content_b64": csv_b64}]},
+            headers=headers,
+        )
+        assert loaded.status_code == 200
+        ds_id = loaded.json()["result"]["loaded"][0]["id"]
+
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "get_preview", "dataset_id": "missing"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "get_preview", "dataset_id": ds_id, "limit": 2}, headers=headers).status_code == 200
+
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "get_column_values", "dataset_id": "missing", "column": "group"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "get_column_values", "dataset_id": ds_id, "column": "nope"}, headers=headers).status_code == 400
+        cv1 = client.post("/api/ai-apps/app-20/run", json={"action": "get_column_values", "dataset_id": ds_id, "column": "group"}, headers=headers).json()["result"]
+        cv2 = client.post("/api/ai-apps/app-20/run", json={"action": "get_column_values", "dataset_id": ds_id, "column": "group"}, headers=headers).json()["result"]
+        assert cv1["cached"] is False and cv2["cached"] is True
+
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "update_time_config", "dataset_id": "missing"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "update_time_config", "dataset_id": ds_id, "time_column": "nope"}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "update_time_config", "dataset_id": ds_id, "time_column": "ts", "time_unit": "ms"}, headers=headers).status_code == 200
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "update_time_config", "dataset_id": ds_id, "time_column": ""}, headers=headers).status_code == 200
+
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "analyze", "dataset_id": ds_id, "column": "nope"}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "analyze", "dataset_id": ds_id, "column": "group", "sub_column": "nope"}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "analyze", "dataset_id": ds_id, "column": "group", "value_column": "nope"}, headers=headers).status_code == 400
+
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "ai_split", "dataset_id": "missing", "criteria": "group"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "ai_split", "dataset_id": ds_id, "criteria": ""}, headers=headers).status_code == 400
+
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "ai_analyze_search", "dataset_id": "missing", "query": "A"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "ai_analyze_search", "dataset_id": ds_id, "query": ""}, headers=headers).status_code == 400
+        ai_srch = client.post(
+            "/api/ai-apps/app-20/run",
+            json={"action": "ai_analyze_search", "dataset_id": ds_id, "query": "group이 A인 행", "save_as_dataset": True},
+            headers=headers,
+        )
+        assert ai_srch.status_code == 200
+
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "python_search", "dataset_id": "missing", "code": "x"}, headers=headers).status_code == 404
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "python_search", "dataset_id": ds_id, "code": ""}, headers=headers).status_code == 400
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "python_search", "dataset_id": ds_id, "code": "def search(rows): return eval('1')"}, headers=headers).status_code == 400
+        py_srch = client.post(
+            "/api/ai-apps/app-20/run",
+            json={
+                "action": "python_search",
+                "dataset_id": ds_id,
+                "code": "def search(rows):\n    return [r for r in rows if r['group'] == 'A']\n",
+                "save_as_dataset": True,
+            },
+            headers=headers,
+        )
+        assert py_srch.status_code == 200
+        saved_id = py_srch.json()["result"]["created_dataset"]["id"]
+
+        dl = client.post("/api/ai-apps/app-20/run", json={"action": "download_dataset", "dataset_id": saved_id}, headers=headers)
+        assert dl.status_code == 200 and "group" in dl.json()["result"]["content"]
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "remove_dataset", "dataset_id": saved_id}, headers=headers).status_code == 200
+        assert client.post("/api/ai-apps/app-20/run", json={"action": "clear_datasets"}, headers=headers).json()["result"]["datasets"] == []
+
+
+def test_eda_tool_python_search_sandbox_and_ai_generation(monkeypatch):
+    import asyncio
+    import json
+    import pytest
+    from types import SimpleNamespace
+    from app.ai_modules.eda_tool import python_search as ps
+
+    rows = [{"id": "1", "val": "1,200%", "msg": "FAIL timeout"}, {"id": "2", "val": "bad", "msg": "OK"}]
+    cols = ["id", "val", "msg"]
+
+    with pytest.raises(ValueError, match="입력해 주세요"):
+        ps.execute_python_search("   ", rows, cols)
+    with pytest.raises(ValueError, match="문법 오류"):
+        ps.execute_python_search("def search(rows:", rows, cols)
+    with pytest.raises(ValueError, match="import"):
+        ps.execute_python_search("import sys\nresult = rows", rows, cols)
+    with pytest.raises(ValueError, match="이중 언더스코어"):
+        ps.execute_python_search("result = rows.__class__", rows, cols)
+    with pytest.raises(ValueError, match="내부 식별자"):
+        ps.execute_python_search("result = __builtins__", rows, cols)
+    with pytest.raises(ValueError, match="허용되지 않습니다"):
+        ps.execute_python_search("result = eval('1+1')", rows, cols)
+    with pytest.raises(ValueError, match="코드 실행 오류"):
+        ps.execute_python_search("x = 1 / 0\nresult = []", rows, cols)
+    with pytest.raises(ValueError, match="search\\(rows\\) 실행 오류"):
+        ps.execute_python_search("def search(rows):\n    return 1 / 0", rows, cols)
+    with pytest.raises(ValueError, match="함수를 정의하거나"):
+        ps.execute_python_search("x = 1", rows, cols)
+
+    r_list = ps.execute_python_search(
+        "```python\nprint('hi', to_float('1,200%'), to_float('bad', -1), to_float(None, 0))\nresult = [dict(r, extra='1') for r in rows]\n```",
+        rows,
+        cols,
+        max_rows=1,
+    )
+    assert r_list["truncated"] is True and r_list["total_matched"] == 2
+    assert "extra" in r_list["columns"]
+    assert "hi 1200.0 -1 0" in r_list["stdout"]
+
+    r_dict = ps.execute_python_search("result = {'rows': rows[:1], 'summary': 'one', 'stats': {'n': 1}}", rows, cols)
+    assert r_dict["total_matched"] == 1 and r_dict["summary"] == "one"
+
+    r_scalar = ps.execute_python_search("result = 42", rows, cols)
+    assert r_scalar["summary"] == "42"
+
+    r_matched = ps.execute_python_search("matched_rows = rows[:1]", rows, cols)
+    assert r_matched["total_matched"] == 1
+
+    kw_gen = ps._mock_generate_search_code(cols, "msg에서 'timeout' 찾기")
+    assert "timeout" in kw_gen["code"]
+    gen_fallback = ps._mock_generate_search_code(cols, "상위 로그 확인")
+    assert "rows[:100]" in gen_fallback["code"]
+
+    with pytest.raises(ValueError, match="비어 있습니다"):
+        asyncio.run(ps.generate_python_search_with_ai(filename="a.csv", columns=[], rows=[], query="q", ai_client=None))
+    with pytest.raises(ValueError, match="입력해 주세요"):
+        asyncio.run(ps.generate_python_search_with_ai(filename="a.csv", columns=cols, rows=rows, query=" ", ai_client=None))
+
+    monkeypatch.setattr(ps, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+
+    class FakeAI:
+        _mock_mode = False
+
+        def __init__(self, reply):
+            self._reply = reply
+
+        async def chat_completion(self, **_kw):
+            return self._reply
+
+    ok_ai = asyncio.run(
+        ps.generate_python_search_with_ai(
+            filename="a.csv",
+            columns=cols,
+            rows=rows,
+            query="FAIL 찾기",
+            ai_client=FakeAI(json.dumps({"explanation": "설명", "code": "def search(rows): return rows"})),
+        )
+    )
+    assert ok_ai["explanation"] == "설명" and "def search" in ok_ai["code"]
+
+    with pytest.raises(ValueError, match="생성하지 못했습니다"):
+        asyncio.run(
+            ps.generate_python_search_with_ai(
+                filename="a.csv",
+                columns=cols,
+                rows=rows,
+                query="FAIL 찾기",
+                ai_client=FakeAI(json.dumps({"explanation": "빈코드", "code": ""})),
+            )
+        )
+

@@ -232,6 +232,7 @@ MESSAGES: dict[str, tuple[str, ...]] = {
     "no_water": ("물조리개가 비었어요. 오늘의 미션으로 물을 받아 볼까요?", "물을 다 줬어요. 미션을 하나 하면 물을 더 받을 수 있어요."),
     "claimed": ("물을 한 번 받았어요. 화분에 부어 줄까요?", "물조리개에 물이 찼어요. 한 모금 줄까요?"),
     "daily_limit": ("오늘 물은 충분해요. 푹 쉬어요.", "오늘 몫의 물을 다 줬어요. 내일 또 만나요."),
+    "kept": ("오늘도 곁에 활짝 피어 있어요.", "같이 보내는 하루가 하나 더 늘었어요.", "이 꽃은 여기 그대로 있을 거예요."),
     "growing": ("조금씩 자라는 중이에요.", "천천히 자라도 괜찮아요.", "오늘도 한 뼘 가까워졌어요."),
 }
 STAGE_UP: dict[int, str] = {
@@ -310,7 +311,7 @@ def pick_message(today: date, situation: str) -> str:
 
 
 def bloom_message(flower_name: str) -> str:
-    return f"{subject(flower_name)} 활짝 피었어요! 도감에 담아 주세요."
+    return f"{subject(flower_name)} 활짝 피었어요! 도감에 담아 두었어요."
 
 
 # ---------- 오늘의 미션 (§13-11-2) ----------

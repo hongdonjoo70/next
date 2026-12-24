@@ -15,6 +15,11 @@ const FRONTEND_PORT = process.env.E2E_FRONTEND_PORT || '5173';
 const BACKEND_URL = `http://localhost:${BACKEND_PORT}`;
 const FRONTEND_URL = `http://localhost:${FRONTEND_PORT}`;
 
+process.env.OPENAI_API_KEY ||= 'sk-pytest-mock-key-123456';
+process.env.JWT_SECRET_KEY ||= 'pytest-jwt-secret-key-0123456789abcdef';
+process.env.ADMIN_USERNAME ||= 'admin';
+process.env.ADMIN_PASSWORD ||= 'PytestAdmin!123';
+
 const testDbPath = path.resolve(__dirname, '../backend/test_app.db');
 const testServiceDbDir = path.resolve(__dirname, '../backend/test_service_dbs');
 const testUserCacheDbDir = path.resolve(__dirname, '../backend/test_user_cache_dbs');

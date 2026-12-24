@@ -2,13 +2,13 @@
 import { PeriodChart, periodLabel } from './PeriodViews';
 
 // 총운은 100점 게이지로 따로 보여 주고(설계서 §16), 나머지 세 점수만 별 5개로.
-const SCORE_LABELS = [
+export const SCORE_LABELS = [
   ['work', '일'],
   ['relation', '관계'],
   ['rest', '휴식'],
 ];
 
-function Stars({ value }) {
+export function Stars({ value }) {
   return (
     <span className="tracking-wider text-violet-500" aria-label={`5점 중 ${value}점`}>
       {'★'.repeat(value)}
@@ -18,7 +18,7 @@ function Stars({ value }) {
 }
 
 // 총운: 「82점 · 좋음」과 가로 막대. 막대 길이는 100점 대비 비율이다.
-function OverallGauge({ scores, isPeriod }) {
+export function OverallGauge({ scores, isPeriod }) {
   return (
     <div data-testid="daily-pause-fortune-overall">
       <div className="flex items-baseline justify-between text-sm">

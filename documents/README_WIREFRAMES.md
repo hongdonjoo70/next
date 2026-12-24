@@ -14,16 +14,12 @@
 #### 개별 앱 와이어프레임 (카테고리별 분리 파일)
 | 카테고리 | 파일 | 포함 앱 |
 | :--- | :--- | :--- |
-| **그림** | [wireframes/그림.md](./wireframes/그림.md) | pp-01 스토리북, pp-02 그림해설, pp-09 그림일기 |
-| **게임** | [wireframes/게임.md](./wireframes/게임.md) | pp-07 몬스터 디펜스, pp-08 초원의 개구리, pp-12 역량 게임 연습장, 
-ext-pickit |
-| **주식** | [wireframes/주식.md](./wireframes/주식.md) | pp-03 주식 정보 30초 체크 |
-| **일상생활** | [wireframes/일상생활.md](./wireframes/일상생활.md) | pp-05 스케줄러, pp-06 오늘의 쉼표, 
-ext-greenways, 
-ext-buddytrip |
-| **역량강화** | [wireframes/역량강화.md](./wireframes/역량강화.md) | pp-04 기술 면접 모의 코치, pp-10 독서 토론, pp-11/13/14/15 외국어 공부, 
-ext-careermate |
-| **Tools** | [wireframes/Tools.md](./wireframes/Tools.md) | pp-16 PLANA, pp-17 생활서류 비서, pp-18 Formeter, pp-19 SSH 터미널, pp-20 EDA Tool |
+| **그림** | [wireframes/그림.md](./wireframes/그림.md) | `app-01` 스토리북, `app-02` 그림해설, `app-09` 그림일기 |
+| **게임** | [wireframes/게임.md](./wireframes/게임.md) | `next-penguin-land` 펭귄 랜드, `app-08` 초원의 개구리, `app-12` 역량 게임 연습장, `next-pickit` |
+| **주식** | [wireframes/주식.md](./wireframes/주식.md) | `app-03` 주식 정보 30초 체크 |
+| **일상생활** | [wireframes/일상생활.md](./wireframes/일상생활.md) | `app-05` 스케줄러, `app-06` 오늘의 쉼표, `next-greenways`, `next-buddytrip` |
+| **역량강화** | [wireframes/역량강화.md](./wireframes/역량강화.md) | `app-04` 기술 면접 모의 코치, `app-10` 독서 토론, `app-11/13/14/15` 외국어 공부, `next-careermate` |
+| **Tools** | [wireframes/Tools.md](./wireframes/Tools.md) | `app-16` PLANA, `app-17` 생활서류 비서, `app-18` Formeter, `app-19` SSH 터미널, `app-20` EDA Tool |
 
 ---
 
@@ -119,7 +115,7 @@ ext-careermate |
 |                                                                                                   |
 | +---------------------------------------------+ +-----------------------------------------------+ |
 | | [● 그림] (3개 서비스)                       | | [● 게임] (4개 서비스)                         | |
-| |  [스토리북] [그림해설] [그림일기]            | |  [몬스터디펜스] [초원의개구리] [역량게임] [Pickit] | |
+| |  [스토리북] [그림해설] [그림일기]            | |  [펭귄랜드] [초원의개구리] [역량게임] [Pickit] | |
 | +---------------------------------------------+ +-----------------------------------------------+ |
 | +---------------------------------------------+ +-----------------------------------------------+ |
 | | [● 주식] (1개 서비스)                       | | [● 일상생활] (5개 서비스)                     | |

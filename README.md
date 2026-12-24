@@ -440,4 +440,4 @@ npx playwright test
 | :--- | :--- | :--- |
 | **9. 화면 와이어프레임 (UI 구성)** | [documents/README_WIREFRAMES.md](./documents/README_WIREFRAMES.md) | 공통 헤더·대시보드·워크스페이스 및 24개 서비스 화면 와이어프레임 |
 | **10. UML 다이어그램** | [documents/README_UML.md](./documents/README_UML.md) | 시스템 아키텍처, 클래스/시퀀스/상태/ER 다이어그램 및 앱별 UML |
-| **11. 테스트 케이스 현황 및 커버리지** | [documents/README_TEST_CASES.md](./documents/README_TEST_CASES.md) | `pytest` **857개** · Playwright E2E **138개** (총 **995개**) 및 커버리지 현황 |
+| **11. 테스트 케이스 현황 및 커버리지** | [documents/README_TEST_CASES.md](./documents/README_TEST_CASES.md) | `pytest` **893개** · Playwright E2E **137개** (총 **1,030개**) 및 커버리지 현황 |

@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import (
@@ -52,7 +53,19 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         role="USER",
     )
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(User).filter(User.email == normalized_email).first() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="이미 등록된 이메일입니다.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="이미 사용 중인 사용자 ID입니다.",
+        )
     db.refresh(user)
     return user
 
@@ -71,7 +84,19 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     now_utc = datetime.now(timezone.utc)
     user.last_login_at = now_utc
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.query(User).filter(User.email == normalized_email).first() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="이미 등록된 이메일입니다.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="이미 사용 중인 사용자 ID입니다.",
+        )
     db.refresh(user)
 
     record_user_login_event(

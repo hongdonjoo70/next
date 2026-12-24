@@ -12,6 +12,7 @@ import ResultView from './ResultView';
 import { HabitCard, TodayNote } from './HabitViews';
 import { LeaderboardPanel, LeaderboardPeek } from './LeaderboardViews';
 import { GrowthPanel, ReportList, SetCard, SetIntro, SetProgress, SetReport, SetResultActions } from './SetViews';
+import WrongRetry from './WrongRetry';
 import StroopGame, { STROOP_COLORS } from './StroopGame';
 import { PendingNotice, SubmitFailed } from './ResendViews';
 import { clearPending, loadPending, savePending } from './pendingSubmit';
@@ -23,6 +24,7 @@ import useLeaveGuard from './useLeaveGuard';
 // 화면 흐름: home(게임 고르기·기록) → intro(규칙 안내) → practice(연습, 건너뛰기 가능) → practice-done
 //          → ready(3, 2, 1) → play(본 게임) → result(점수·AI 해설)
 // 해 본 게임은 연습 없이 ready로 가고, 결과의 「한 판 더」는 안내도 건너뜁니다.
+// 틀린 문제 다시 풀기: result ↔ wrong-retry. 기록하지 않는 연습이라 나가기 확인이 없습니다.
 // 종합 세트: home → set-intro → (intro → play → result) × 6 → report(역량 리포트). 처음 하는 게임만 연습이 있습니다.
 
 // 문항형 게임 화면. 세 게임 모두 같은 props(game, practice, onFinish)를 받습니다.
@@ -60,6 +62,8 @@ export default function BrainCheckApp({ service }) {
   // 경쟁 동기를 주려고 홈에 들어오면 리더보드가 먼저 보이게 합니다(탭도 맨 앞).
   const [homeTab, setHomeTab] = useState('leaderboard');
   const [leaving, setLeaving] = useState(false); // 「그만둘까요?」 줄을 띄웠는지
+  const [wrongSet, setWrongSet] = useState(null); // 다시 풀 틀린 문제(review 응답)
+  const backToReview = useRef(false); // 다시 풀기를 닫고 결과로 돌아가는 중인지
   const backToList = useRef(false); // 지난 기록을 닫고 목록으로 돌아가는 중인지
   const starting = useRef(false); // 시작 버튼을 빠르게 두 번 눌러도 판을 하나만 만들게
 
@@ -114,7 +118,17 @@ export default function BrainCheckApp({ service }) {
   // 긴 화면(결과·홈) 아래쪽에서 버튼을 누르면 다음 화면도 중간부터 보이므로, 새로 읽을 화면은 맨 위에서 시작합니다.
   // 연습·게임 화면은 빼 둡니다. 문제를 푸는 중에 화면이 움직이면 버튼을 잘못 누르기 쉽습니다.
   useEffect(() => {
-    if (['intro', 'ready', 'result', 'report', 'set-intro'].includes(view)) window.scrollTo(0, 0);
+    if (view === 'result' && backToReview.current) {
+      backToReview.current = false;
+      // 뒤로 가기로 돌아오면 브라우저가 홈에서 기억한 스크롤 위치로 화면을 되돌립니다. 그 뒤에 자리를 맞추려고 다음 프레임까지 기다립니다.
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() =>
+          document.querySelector('[data-testid="brain-check-review"]')?.scrollIntoView({ block: 'center' })
+        )
+      );
+      return;
+    }
+    if (['intro', 'ready', 'result', 'wrong-retry', 'report', 'set-intro'].includes(view)) window.scrollTo(0, 0);
   }, [view]);
 
   // presetLevel: 결과 화면의 「한 판 더」가 추천 단계를 넘겨줄 때 씁니다.
@@ -228,7 +242,16 @@ export default function BrainCheckApp({ service }) {
   };
 
   const inGame = IN_GAME.includes(view);
-  useLeaveGuard({ view, inGame, onAsk: () => setLeaving(true), onHome: () => setView('home') });
+  const closeWrongRetry = () => {
+    backToReview.current = true;
+    setView('result');
+  };
+  useLeaveGuard({
+    view,
+    inGame,
+    onAsk: () => setLeaving(true),
+    onHome: () => (view === 'wrong-retry' ? closeWrongRetry() : setView('home')),
+  });
   useEffect(() => {
     if (!inGame) setLeaving(false); // 확인 줄을 둔 채 판이 끝나면 그대로 제출되고 줄은 사라집니다
   }, [inGame]);
@@ -457,8 +480,13 @@ export default function BrainCheckApp({ service }) {
         </p>
       )}
 
-      {view === 'result' && result && (
-        <>
+      {view === 'wrong-retry' && wrongSet && (
+        <WrongRetry game={wrongSet.game} items={wrongSet.items} onBack={closeWrongRetry} />
+      )}
+
+      {['result', 'wrong-retry'].includes(view) && result && (
+        // 다시 푸는 동안 결과를 없애지 않고 숨겨 둡니다. 없애면 펼쳐 둔 AI 해설이 사라집니다.
+        <div hidden={view !== 'result'}>
         {/* 판마다 새로 읽도록 session_id를 key로 줍니다. */}
         {!result.created_at && <TodayNote key={result.session_id} run={run} />}
         <ResultView
@@ -467,6 +495,10 @@ export default function BrainCheckApp({ service }) {
           run={run}
           busy={busy}
           onRetry={() => retry(result)}
+          onWrongRetry={(review) => {
+            setWrongSet(review);
+            setView('wrong-retry');
+          }}
           onGuide={() => {
             setAdaptive(Boolean(result.adaptive));
             openIntro(result.game, result.next_level ?? undefined);
@@ -489,7 +521,7 @@ export default function BrainCheckApp({ service }) {
             ) : undefined
           }
         />
-        </>
+        </div>
       )}
     </div>
   );

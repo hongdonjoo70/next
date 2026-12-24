@@ -14,7 +14,7 @@ const REASON_TEXT = {
   not_done: '아직 완료되지 않은 미션이에요.',
   claimed: '이미 받은 미션이에요.',
   daily_limit: '오늘 물은 다 줬어요. 내일 또 만나요.',
-  bloomed: '이미 활짝 피었어요. 도감에 담아 주세요.',
+  bloomed: '활짝 피었어요. 계속 키울지 먼저 골라 주세요.',
   no_pot: '먼저 씨앗을 심어 주세요.',
   pot_exists: '이미 키우는 화분이 있어요.',
   not_bloomed: '아직 만개하지 않았어요.',
@@ -357,6 +357,76 @@ function PotStyles({ styles, current, busy, onChoose }) {
   );
 }
 
+// 만개한 뒤의 선택지 (§23). 보상은 만개할 때 이미 받았으므로, 여기서는 꽃을 화분에 둘지만 고른다.
+function AfterBloom({ name, kept, busy, onKeep, onLeave }) {
+  // 화분에서 뺀 꽃은 다시 데려올 수 없어서, 「새 씨앗 심기」만 한 번 더 확인한다.
+  const [asking, setAsking] = useState(false);
+  if (asking) {
+    return (
+      <div data-testid={`${T}-leave-confirm`} role="group" aria-label="새 씨앗 심기 확인" className="rounded-xl border border-amber-200 bg-amber-50 p-4">
+        <p className="text-sm font-semibold text-amber-900">{eulReul(name)} 화분에서 빼고 새 씨앗을 심을까요?</p>
+        <p className="mt-1 text-xs text-amber-800">도감과 뱃지는 그대로 남아요. 이 꽃을 화분으로 다시 데려올 수는 없어요.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            data-testid={`${T}-leave-yes`}
+            disabled={busy}
+            onClick={onLeave}
+            className="rounded-lg bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+          >
+            네, 새 씨앗을 심을게요
+          </button>
+          <button
+            type="button"
+            data-testid={`${T}-leave-no`}
+            onClick={() => setAsking(false)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            아니요, 그대로 둘게요
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (kept) {
+    return (
+      <button
+        type="button"
+        data-testid={`${T}-leave`}
+        disabled={busy}
+        onClick={() => setAsking(true)}
+        className="text-xs text-slate-500 underline hover:text-slate-700 disabled:opacity-50"
+      >
+        🌱 새 씨앗 심기
+      </button>
+    );
+  }
+  return (
+    <div data-testid={`${T}-after-bloom`} className="space-y-2">
+      <p className="text-sm font-semibold text-slate-800">이 꽃을 화분에 계속 둘까요?</p>
+      <button
+        type="button"
+        data-testid={`${T}-keep`}
+        disabled={busy}
+        onClick={onKeep}
+        className="w-full rounded-xl bg-violet-600 py-3 text-sm font-semibold text-white transition hover:bg-violet-700 disabled:opacity-50"
+      >
+        🌸 이 꽃 계속 키우기
+      </button>
+      <button
+        type="button"
+        data-testid={`${T}-leave`}
+        disabled={busy}
+        onClick={() => setAsking(true)}
+        className="w-full rounded-xl border border-violet-200 bg-white py-3 text-sm font-semibold text-violet-700 transition hover:bg-violet-50 disabled:opacity-50"
+      >
+        🌱 새 씨앗 심기
+      </button>
+      <p className="text-xs text-slate-500">계속 키우면 물도 계속 줄 수 있고, 마음이 바뀌면 언제든 새 씨앗을 심을 수 있어요.</p>
+    </div>
+  );
+}
+
 export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
   const [busy, setBusy] = useState(false);
   const [pouring, setPouring] = useState(false);
@@ -406,6 +476,10 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
       timer.current = setTimeout(() => setPouring(false), POUR_MS);
     }
     if (!result?.ok) return;
+    // 뱃지와 새 화분은 만개하는 물 한 방울에서 바로 받는다 (§23)
+    setNewBadges(result.new_badges);
+    const names = Object.fromEntries(result.garden.pot_styles.map((st) => [st.id, st.name]));
+    setNewPots(result.new_pot_styles.map((id) => names[id]));
     // 단계가 오르면 받은 포인트도 함께 알린다 (포인트는 서버가 기록으로 계산해 차이를 보내 준다, §17)
     const plus = result.points_gained ? ` +${result.points_gained} 포인트` : '';
     setNotice(result.stage_up ? `🌱 ${result.garden.pot.stage_name} 단계가 되었어요!${plus}` : '💧 한 방울 쏙!');
@@ -419,15 +493,8 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
     if (result?.ok) setNotice('💧 물을 한 번 받았어요!');
   };
 
-  const collect = async () => {
-    const result = await act({ mode: 'garden_collect' });
-    if (result?.ok) {
-      setNewBadges(result.new_badges);
-      const names = Object.fromEntries(result.garden.pot_styles.map((st) => [st.id, st.name]));
-      setNewPots(result.new_pot_styles.map((id) => names[id]));
-      if (result.points_gained) setNotice(`🌟 새 꽃 뱃지로 +${result.points_gained} 포인트를 받았어요!`);
-    }
-  };
+  const keep = () => act({ mode: 'garden_keep' });
+  const leave = () => act({ mode: 'garden_collect' });
 
   const choosePot = (id) => act({ mode: 'garden_pot_style', pot_style: id });
 
@@ -686,7 +753,8 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
               <p className="mt-1 text-base font-bold text-amber-900">{pot.meaning}</p>
               <p className="mt-1 text-sm text-amber-800">{pot.meaning_line}</p>
             </div>
-          ) : (
+          ) : null}
+          {(!bloomed || pot.kept) && (
             <p
               key={pot.cheer}
               data-testid={`${T}-cheer`}
@@ -704,6 +772,11 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
                 {pot.stage_name}
               </p>
             </div>
+            {pot.kept ? (
+              <p data-testid={`${T}-kept`} className="text-sm font-medium text-violet-700">
+                함께한 지 {pot.kept_days}일 · 만개 뒤 물 {pot.extra_waters}번
+              </p>
+            ) : (
             <div>
               <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={pot.bloom_at} aria-valuenow={pot.drops}>
                 <div className="h-full rounded-full bg-sky-400 transition-[width] duration-500 motion-reduce:transition-none" style={{ width: `${(pot.drops / pot.bloom_at) * 100}%` }} />
@@ -713,23 +786,14 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
                 {pot.next_stage_at != null && ` · 다음 단계까지 ${pot.next_stage_at - pot.drops}방울`}
               </p>
             </div>
+            )}
             <p data-testid={`${T}-today`} className="text-xs text-slate-500">
               {testMode
                 ? `오늘 준 물 ${garden.today_waters}번 · 테스트 모드라 횟수 제한 없음`
                 : `오늘 준 물 ${garden.today_waters}/${garden.daily_limit} · 매일 기본 물 ${garden.base_water}번, 미션마다 1번 더`}
             </p>
 
-            {bloomed ? (
-              <button
-                type="button"
-                data-testid={`${T}-collect`}
-                disabled={busy}
-                onClick={collect}
-                className="w-full rounded-xl bg-amber-500 py-3 text-sm font-semibold text-white transition hover:bg-amber-600 disabled:opacity-40"
-              >
-                🌸 도감에 담기
-              </button>
-            ) : (
+            {(!bloomed || pot.kept) && (
               <button
                 type="button"
                 data-testid={`${T}-water`}
@@ -744,6 +808,10 @@ export default function GardenTab({ garden, run, onGarden, active, onGoTab }) {
               <p data-testid={`${T}-notice`} role="status" className="text-sm text-slate-600">
                 {notice}
               </p>
+            )}
+            {bloomed && (
+              // key: 다른 화분으로 바뀌거나 계속 키우기를 고르면 확인 창을 닫힌 상태로 되돌린다
+              <AfterBloom key={`${pot.pot_no}-${pot.kept}`} name={pot.flower_name} kept={pot.kept} busy={busy || pouring} onKeep={keep} onLeave={leave} />
             )}
           </div>
         </div>

@@ -21,7 +21,7 @@ export function PracticeBanner({ onSkip }) {
   );
 }
 
-export function PracticeFeedback({ feedback, onNext, isLast }) {
+export function PracticeFeedback({ feedback, onNext, isLast, doneLabel = '연습 마치기' }) {
   if (!feedback) return null;
   return (
     <div
@@ -41,7 +41,7 @@ export function PracticeFeedback({ feedback, onNext, isLast }) {
         autoFocus
         className="shrink-0 rounded-xl bg-slate-900 px-5 py-2 font-semibold text-white"
       >
-        {isLast ? '연습 마치기' : '다음'}
+        {isLast ? doneLabel : '다음'}
       </button>
     </div>
   );

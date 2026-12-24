@@ -22,7 +22,7 @@ const SIDE = {
 const REASON_TEXT = {
   no_water: '물조리개가 비었어요.',
   daily_limit: '오늘 물은 다 줬어요.',
-  bloomed: '이미 활짝 피었어요.',
+  bloomed: '활짝 피었어요. 계속 키울지 골라 주세요.',
 };
 
 // 카드에 적을 두 줄과, 지금 물을 줄 수 있는지. 심기 전 / 키우는 중 / 만개를 나눈다.
@@ -31,7 +31,8 @@ function describe(garden) {
   if (!pot) return { title: '아직 심은 씨앗이 없어요', detail: '씨앗을 심고 나만의 화분을 키워 보세요.' };
   // 무작위 씨앗은 피기 전까지 서버가 꽃 이름을 보내지 않는다 → 여기서도 이름을 알려 주지 않는다.
   const title = `${pot.flower_name || '무작위 씨앗'} · ${pot.stage_name}`;
-  if (pot.drops >= pot.bloom_at) return { title, detail: '활짝 피었어요! 도감에 담아 주세요.' };
+  // 만개했는데 아직 고르지 않았으면 물 대신 선택하러 가도록 안내한다 (§23). 고르는 화면은 「쉼 화분」 탭에만 둔다.
+  if (pot.drops >= pot.bloom_at && !pot.kept) return { title, detail: '활짝 피어 도감에 담았어요! 계속 키울지 골라 주세요.' };
   if (garden.test_mode) return { title, detail: '💧 물을 마음껏 줄 수 있어요', growing: true, canWater: true };
   if (garden.today_waters >= garden.daily_limit) return { title, detail: '오늘 물은 다 줬어요. 내일 또 만나요.', growing: true };
   if (garden.water_left <= 0) return { title, detail: '미션을 하면 물을 더 받을 수 있어요.', growing: true };

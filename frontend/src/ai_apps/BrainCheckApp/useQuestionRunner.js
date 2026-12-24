@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 //
 // practice가 true면(연습 라운드) 답할 때마다 멈추고 explain(문항, 고른 답)이 만든 피드백을 보여 준 뒤,
 // 사용자가 「다음」을 눌러야 넘어갑니다. 연습 문항에는 정답(answer)이 들어 있어 화면에서 바로 판정할 수 있습니다.
+// limit이 null이면 제한 시간이 없습니다(틀린 문제 다시 풀기, 설계서 §21).
 export default function useQuestionRunner({ items, limit, practice = false, explain, onFinish }) {
   const [index, setIndex] = useState(0);
   const [left, setLeft] = useState(limit);
@@ -52,6 +53,7 @@ export default function useQuestionRunner({ items, limit, practice = false, expl
     // 연습 피드백을 보는 동안에는 시계를 멈춥니다.
     if (feedback) return undefined;
     shownAt.current = performance.now();
+    if (limit === null) return undefined; // 시계를 걸지 않으면 시간 초과도 생기지 않습니다
     setLeft(limit);
     const tick = setInterval(() => {
       const remain = limit - (performance.now() - shownAt.current);
@@ -67,5 +69,5 @@ export default function useQuestionRunner({ items, limit, practice = false, expl
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [index, feedback]);
 
-  return { index, q: items[index], ratio: Math.max(0, left / limit), choose, feedback, next };
+  return { index, q: items[index], ratio: limit === null ? null : Math.max(0, left / limit), choose, feedback, next };
 }

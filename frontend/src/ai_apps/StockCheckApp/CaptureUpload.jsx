@@ -73,7 +73,13 @@ export default function CaptureUpload({ slug, hasText, onText, onFatal, children
         onFatal(new Error(err.response?.data?.detail || '서비스 오류'));
         return;
       }
-      setNotice({ kind: 'warn', text: '이미지를 읽을 수 없습니다. 다른 캡처를 올려 주세요.' });
+      setNotice({
+        kind: 'warn',
+        text:
+          status === 429 // AI 이용이 몰린 것이라 캡처를 바꿀 필요가 없음
+            ? '지금 AI 이용이 몰려 글자를 옮기지 못했습니다. 10초쯤 뒤에 같은 캡처를 다시 올려 주세요.'
+            : '이미지를 읽을 수 없습니다. 다른 캡처를 올려 주세요.',
+      });
     } finally {
       setBusy(false);
       if (inputRef.current) inputRef.current.value = ''; // 같은 파일을 다시 골라도 동작하게

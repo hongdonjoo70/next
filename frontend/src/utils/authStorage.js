@@ -1,4 +1,4 @@
-import { clearAssistantChatSessions } from './assistantChatStorage';
+import { clearAssistantChatSessions } from './assistantChatStorage.js';
 
 const ACCESS_TOKEN_KEY = 'access_token';
 const LEAVE_TS_KEY = 'portal_page_left_at';

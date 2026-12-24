@@ -32,8 +32,11 @@ test.describe('All AI Apps Routing (TC-06)', () => {
     const app01Title = page.getByTestId('service-card-title-app-01');
     await expect(app01Img).toBeVisible();
     await expect(app01Title).toBeVisible();
-    const imgLoaded = await app01Img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0);
-    expect(imgLoaded).toBe(true);
+    await expect
+      .poll(async () =>
+        app01Img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0)
+      )
+      .toBe(true);
     await expect(app01Card).toHaveText('스토리북');
     await expect(app01Card).not.toContainText('초안과 지역');
 

@@ -93,3 +93,160 @@ def test_life_doc_upload_tasks_chat_and_per_user_isolation(client):
 
     assert client.delete(f"/api/life-doc/documents/{doc_id}/messages", headers=headers_a).status_code == 204
     assert client.delete(f"/api/life-doc/documents/{doc_id}", headers=headers_a).status_code == 204
+
+
+def test_life_doc_router_edges_and_ai_ctx_providers(client, monkeypatch):
+    from types import SimpleNamespace
+    from app.ai_modules.life_doc import router as ld_router
+
+    headers = _register_and_login(client, "lifedoc_edge_u")
+
+    # Health endpoint
+    h = client.get("/api/life-doc/health", headers=headers)
+    assert h.status_code == 200 and h.json()["status"] == "ok"
+
+    # Upload validation errors: empty, too short, >5MB, unsupported extension
+    assert client.post("/api/life-doc/documents", headers=headers).status_code == 400
+    assert client.post("/api/life-doc/documents", data={"text": "짧음"}, headers=headers).status_code == 400
+    assert client.post(
+        "/api/life-doc/documents",
+        files={"file": ("big.txt", b"a" * (ld_router.MAX_UPLOAD + 1), "text/plain")},
+        headers=headers,
+    ).status_code == 413
+    assert client.post(
+        "/api/life-doc/documents",
+        files={"file": ("bad.xyz", b"hello world content", "application/octet-stream")},
+        headers=headers,
+    ).status_code == 400
+
+    # Valid .txt file upload
+    txt_bytes = (
+        "지방세 정기분 재산세 납부 안내문입니다.\n"
+        "납부 금액: 85,000원\n"
+        "납부 기한: 2026년 12월 28일까지 가상계좌 납부\n"
+    ).encode("utf-8")
+    up = client.post(
+        "/api/life-doc/documents",
+        files={"file": ("tax_notice.txt", txt_bytes, "text/plain")},
+        headers=headers,
+    )
+    assert up.status_code == 201
+    doc = up.json()
+    doc_id = doc["id"]
+
+    # List documents & list tasks
+    docs = client.get("/api/life-doc/documents", headers=headers)
+    assert docs.status_code == 200 and len(docs.json()) == 1
+    tasks = client.get("/api/life-doc/tasks", headers=headers)
+    assert tasks.status_code == 200 and len(tasks.json()) >= 1
+
+    # Patch task due_date valid & invalid & 404
+    tid = tasks.json()[0]["id"]
+    assert client.patch(f"/api/life-doc/tasks/{tid}", json={"due_date": "bad-date"}, headers=headers).status_code == 400
+    ok_patch = client.patch(f"/api/life-doc/tasks/{tid}", json={"due_date": "2026-12-29", "title": "수정 할일"}, headers=headers)
+    assert ok_patch.status_code == 200 and ok_patch.json()["title"] == "수정 할일"
+    assert client.patch("/api/life-doc/tasks/999999", json={"done": True}, headers=headers).status_code == 404
+
+    # 404 & blank chat guards
+    assert client.delete("/api/life-doc/documents/999999", headers=headers).status_code == 404
+    assert client.get("/api/life-doc/documents/999999/messages", headers=headers).status_code == 404
+    assert client.delete("/api/life-doc/documents/999999/messages", headers=headers).status_code == 404
+    assert client.post("/api/life-doc/documents/999999/chat", json={"message": "안녕"}, headers=headers).status_code == 404
+    assert client.post(f"/api/life-doc/documents/{doc_id}/chat", json={"message": "   "}, headers=headers).status_code == 400
+
+    # _build_life_doc_ai_ctx for openai, nvidia, custom in non-mock mode
+    fake_settings = SimpleNamespace(
+        OPENAI_MOCK_MODE=False,
+        OPENAI_DEFAULT_MODEL="gpt-4o-mini",
+        OPENAI_EMBEDDING_MODEL="text-embedding-3-small",
+        OPENAI_API_KEY="sk-test",
+        OPENAI_BASE_URL="https://api.openai.com/v1",
+        NVIDIA_EMBEDDING_MODEL="nv-emb",
+        NVIDIA_API_KEY="nv-key",
+        NVIDIA_BASE_URL="https://integrate.api.nvidia.com/v1",
+        CUSTOM_AI_EMBEDDING_MODEL="cust-emb",
+        CUSTOM_AI_API_KEY="",
+        CUSTOM_AI_BASE_URL="http://localhost:11434/v1",
+    )
+    monkeypatch.setattr(ld_router, "get_settings", lambda: fake_settings)
+    for prov in ("openai", "nvidia", "custom"):
+        monkeypatch.setattr(
+            ld_router,
+            "build_active_ai_config",
+            lambda _db, _uid, service_key="app-17", p=prov: SimpleNamespace(
+                provider=p, model="m", custom_base_url="", slot_models={}
+            ),
+        )
+        ctx = ld_router._build_life_doc_ai_ctx(None, 1)
+        assert ctx["mock"] is False
+        assert ctx["base_url"]
+
+
+def test_life_doc_document_search_embeddings_and_knowledge(tmp_path, monkeypatch):
+    from app.ai_modules.life_doc import ai_service as ld_ai, document_search as rag
+
+    # chunk_text with oversized line & overlap
+    long_line = "가" * 900 + "\n둘째줄입니다\n셋째줄입니다"
+    chunks = rag.chunk_text(long_line, size=200)
+    assert len(chunks) >= 5
+
+    # parse_knowledge without --- and with metadata header
+    assert rag.parse_knowledge("본문만 있음") == ({}, "본문만 있음")
+    meta, body = rag.parse_knowledge("제목: 분할납부 안내\n출처: https://example.com\n기준일: 2026-01\n---\n분할납부 신청 방법")
+    assert meta["title"] == "분할납부 안내" and meta["url"] == "https://example.com"
+    assert "분할납부" in body
+
+    # core_terms synonyms & generic filtering
+    assert rag.core_terms("납부 기한이 언제야?") == set()
+    assert "분할" in rag.core_terms("분납하려면 어떻게 해?")
+
+    # Knowledge directory indexing + search with vector embeddings and LLMError fallback
+    kdir = tmp_path / "knowledge"
+    kdir.mkdir()
+    (kdir / "_TEMPLATE.txt").write_text("ignored", encoding="utf-8")
+    (kdir / "installment.txt").write_text(
+        "제목: 건강보험 분할납부 안내\n출처: https://nhis.example\n기준일: 2026-05\n---\n지역가입자 분할납부는 지사 또는 고객센터에서 신청합니다.",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LIFE_DOC_KNOWLEDGE_DIR", str(kdir))
+
+    tok = life_doc_db.set_active_user_id(9991)
+    try:
+        life_doc_db.ensure_initialized()
+
+        # 1) Fake embeddings enabled
+        monkeypatch.setattr(ld_ai, "has_key", lambda: True)
+        monkeypatch.setattr(ld_ai, "embed", lambda texts: [[1.0, 0.0] for _ in texts])
+        assert rag.index_knowledge() == 1
+        # Second call hits unchanged hash cache
+        assert rag.index_knowledge() == 1
+
+        k_hits = rag.search_knowledge("분납 신청 방법 알려줘")
+        assert len(k_hits) == 1 and k_hits[0]["title"] == "건강보험 분할납부 안내"
+        assert rag.search_knowledge("납부 기한이 언제야?") == []
+
+        # Document indexing & vector search
+        doc_id = life_doc_db.create_document(
+            "test.txt",
+            "건강보험 분할납부 정산 안내문",
+            {"doc_type": "안내", "issuer": "국민건강보험공단", "summary": "분할납부 안내", "tasks": []},
+        )
+        assert rag.index_document(doc_id, "건강보험 분할납부 정산 안내문") == 1
+        assert len(rag.search(doc_id, "분할납부")) == 1
+        assert rag._rank("질문", [], 3) == []
+
+        # 2) LLMError during embed falls back to keyword search cleanly
+        def fail_embed(_texts):
+            raise ld_ai.LLMError("embed fail")
+
+        monkeypatch.setattr(ld_ai, "embed", fail_embed)
+        (kdir / "installment.txt").write_text(
+            "제목: 건강보험 분할납부 안내\n출처: https://nhis.example\n기준일: 2026-06\n---\n분할납부 신청 서류는 신분증입니다.",
+            encoding="utf-8",
+        )
+        assert rag.index_knowledge() == 1
+        assert rag.index_document(doc_id, "신분증 지참하여 분할납부 신청") == 1
+        assert len(rag.search(doc_id, "분할납부")) >= 1
+        assert len(rag.search_knowledge("분할납부 서류")) >= 1
+    finally:
+        life_doc_db.reset_active_user_id(tok)

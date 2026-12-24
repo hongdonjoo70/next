@@ -872,3 +872,208 @@ def test_english_study_validation_and_additional_actions(client):
     ).status_code == 400
 
 
+def test_english_study_helpers_and_non_mock_llm_branches(client, monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from app.ai_modules.english_study import handler as eng
+
+    # 1) Pure helpers
+    norm = eng._normalize_recommended_expressions([
+        {"en": "Could I get a window seat?", "ko": "창가 자리 가능할까요?", "nuance": "정중함"},
+        {"expression": "Window seat, please.", "meaning_ko": "창가 자리 주세요.", "tag": "간단"},
+        "Any aisle seat available?",
+        {"en": ""},
+    ])
+    assert len(norm) == 3
+    assert eng._normalize_recommended_expressions("not-a-list") == []
+
+    assert eng._extract_json_object('```json\n{"a": 1}\n```') == {"a": 1}
+    assert eng._extract_json_object("no json") is None
+    assert eng._extract_json_array('```json\n[{"x": 1}]\n```') == [{"x": 1}]
+    assert eng._extract_json_array("no array") is None
+
+    second = eng._speaker_dict("second", "Manager", "male", "매니저")
+    main_sp = eng._speaker_dict("main", "Clerk", "female", "직원")
+    msgs = eng._history_to_llm_messages(
+        [
+            {"role": "assistant", "text": "Hello", "speaker": {"key": "main"}},
+            {"role": "assistant", "text": "Can I help?", "speaker": {"key": "second"}},
+            {"role": "user", "content": "Yes please"},
+            {"role": "system", "text": "ignored"},
+        ],
+        limit=10,
+        max_chars=100,
+        second_partner=second,
+    )
+    assert msgs[0]["content"] == "[MAIN PARTNER]: Hello"
+    assert msgs[1]["content"] == "[Manager]: Can I help?"
+    assert msgs[2]["role"] == "user"
+
+    parsed_3way = eng._parse_three_way_replies(
+        {
+            "replies": [
+                {"speaker": "main", "text": "Welcome!", "korean_translation": "환영해요!"},
+                {"speaker": "second", "text": "Right this way.", "korean_translation": "이쪽으로 오세요."},
+            ]
+        },
+        main_sp,
+        second,
+    )
+    assert len(parsed_3way) == 2
+    assert parsed_3way[1]["speaker"]["key"] == "second"
+    fallback_3way = eng._parse_three_way_replies({"reply": "Hi there", "korean_translation": "안녕"}, main_sp, second)
+    assert len(fallback_3way) == 1
+
+    # _localize_prompt across en and ja
+    tok = eng._CURRENT_LANG.set("ja")
+    try:
+        ja_prompt = eng._localize_prompt("Speak natural English.")
+        assert "Japanese" in ja_prompt and "です/ます" in ja_prompt
+    finally:
+        eng._CURRENT_LANG.reset(tok)
+
+    # 2) Non-mock branches using injected fake client
+    class FakeStudyClient:
+        provider = "openai"
+        default_model = "fake-chat"
+        image_provider = "openai"
+        image_model = "fake-img"
+        speech_provider = "openai"
+        speech_model = "fake-tts"
+
+        def __init__(self, responses):
+            self._responses = list(responses)
+
+        async def chat_completion(self, **_kwargs):
+            return self._responses.pop(0)
+
+    headers = _register_and_login(client, "eng_nonmock_u")
+    monkeypatch.setattr(eng, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+
+    def install_queue(responses):
+        fake = FakeStudyClient(responses)
+        monkeypatch.setattr(eng, "get_openai_client", lambda *_a, **_kw: fake)
+
+    # _translate_en_to_ko non-mock
+    install_queue(["안녕하세요!"])
+    assert asyncio.run(eng._translate_en_to_ko(eng.get_openai_client(), "Hello!")) == "안녕하세요!"
+
+    # generate_situations non-mock
+    install_queue([
+        json.dumps([
+            {
+                "title_ko": "수하물 분실 신고",
+                "title_en": "Reporting lost luggage",
+                "partner_role": "Baggage Agent",
+                "opening_prompt": "My suitcase is missing.",
+            }
+        ])
+    ])
+    gen_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={"action": "generate_situations", "location_id": "airport", "existing_titles": [], "user_hint": "분실"},
+        headers=headers,
+    )
+    assert gen_res.status_code == 200
+    assert gen_res.json()["result"]["situations"][0]["title_ko"] == "수하물 분실 신고"
+
+    # start_conversation non-mock
+    install_queue([
+        json.dumps({
+            "reply": "Welcome to the counter! May I see your passport?",
+            "korean_translation": "카운터에 오신 걸 환영합니다! 여권을 보여주시겠어요?",
+            "recommended_expressions": [{"en": "Here is my passport.", "ko": "여기 제 여권입니다.", "nuance": "기본"}],
+        })
+    ])
+    start_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "start_conversation",
+            "location_id": "airport",
+            "situation": {"id": "airport_1", "title_ko": "체크인", "title_en": "Check-in", "partner_role": "Agent"},
+            "difficulty": "intermediate",
+        },
+        headers=headers,
+    )
+    assert start_res.status_code == 200
+    assert "passport" in start_res.json()["result"]["opening_message"]["text"].lower()
+
+    # apply_special_condition non-mock
+    install_queue([
+        json.dumps({
+            "reply": "I'm sorry, your flight has been delayed by an hour.",
+            "korean_translation": "죄송하지만 항공편이 1시간 지연되었습니다.",
+            "recommended_expressions": [{"en": "Will I miss my connection?", "ko": "환승을 놓치게 될까요?", "nuance": "질문"}],
+        })
+    ])
+    cond_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "apply_special_condition",
+            "location": {"id": "airport", "name_ko": "공항", "name_en": "Airport"},
+            "situation": {"id": "airport_1", "title_ko": "체크인", "title_en": "Check-in", "partner_role": "Agent"},
+            "special_condition": "항공편 지연",
+            "history": [{"role": "assistant", "text": "Welcome!"}],
+        },
+        headers=headers,
+    )
+    assert cond_res.status_code == 200
+    assert "delayed" in cond_res.json()["result"]["assistant_message"]["text"].lower()
+
+    # add_second_partner non-mock
+    install_queue([
+        json.dumps({
+            "second_partner": {"role": "Supervisor", "role_ko": "매니저", "gender": "male"},
+            "reply": "Hi, I'm the supervisor. Let me help rebook you.",
+            "korean_translation": "안녕하세요, 매니저입니다. 재예약을 도와드릴게요.",
+            "recommended_expressions": [{"en": "Thank you so much.", "ko": "정말 감사합니다.", "nuance": "감사"}],
+        })
+    ])
+    sp_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "add_second_partner",
+            "location": {"id": "airport", "name_ko": "공항", "name_en": "Airport"},
+            "situation": {"id": "airport_1", "title_ko": "체크인", "title_en": "Check-in", "partner_role": "Agent"},
+            "interruption": "뒤에 서 있던 승객이 급하다고 끼어듦",
+            "history": [{"role": "assistant", "text": "Welcome!"}],
+        },
+        headers=headers,
+    )
+    assert sp_res.status_code == 200
+    second_partner = sp_res.json()["result"]["second_partner"]
+    assert second_partner["role"] == "Supervisor"
+
+    # send_message non-mock (3-way conversation + evaluation with review note)
+    install_queue([
+        json.dumps({
+            "is_natural": False,
+            "score": 78,
+            "grammar_feedback": "관사 'a'를 넣으면 더 자연스러워요.",
+            "natural_version": "Can I get a window seat, please?",
+            "better_expressions": [{"en": "Could I have a window seat?", "ko": "창가 자리 가능할까요?", "nuance": "정중함"}],
+            "replies": [
+                {"speaker": "main", "text": "Let me check availability.", "korean_translation": "좌석을 확인해 볼게요."},
+                {"speaker": "second", "text": "I can assign 14A for you.", "korean_translation": "14A 좌석으로 배정해 드릴게요."},
+            ],
+            "recommended_expressions": [{"en": "14A works great!", "ko": "14A 아주 좋아요!", "nuance": "응답"}],
+        })
+    ])
+    msg_res = client.post(
+        "/api/ai-apps/app-11/run",
+        json={
+            "action": "send_message",
+            "location": {"id": "airport", "name_ko": "공항", "name_en": "Airport"},
+            "situation": {"id": "airport_1", "title_ko": "체크인", "title_en": "Check-in", "partner_role": "Agent"},
+            "message": "Can I get window seat please?",
+            "history": [{"role": "assistant", "text": "Welcome!"}],
+            "second_partner": second_partner,
+        },
+        headers=headers,
+    )
+    assert msg_res.status_code == 200
+    assert len(msg_res.json()["result"]["assistant_messages"]) == 2
+
+
+

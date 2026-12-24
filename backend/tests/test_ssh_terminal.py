@@ -543,3 +543,137 @@ def test_ssh_terminal_handler_branches_and_non_mock_ai(monkeypatch):
 
         monkeypatch.setattr(ssh_handler, "get_openai_client", lambda: _FakeAi('{"regex":"","command":"","explanation":""}'))
         assert client.post("/api/ai-apps/app-19/run", json={"action": "generate_filter", "description": "bad"}, headers=headers).status_code == 502
+
+
+def test_ssh_session_mgr_connect_reader_and_trigger_edge_cases(monkeypatch):
+    """Cover _connect_paramiko, start_terminal reader thread, ctrl-c send, and trigger prompt/echo branches."""
+    import time
+    import types
+    import pytest
+    from app.ai_modules.ssh_terminal import session_mgr as sm
+
+    # 1. paramiko unavailable
+    monkeypatch.setattr(sm, "paramiko", None)
+    assert sm.is_paramiko_available() is False
+    with pytest.raises(RuntimeError, match="paramiko"):
+        sm._connect_paramiko("10.0.0.1", 22, "ops", "pw")
+
+    # 2. Fake paramiko: known_hosts rejection and trust_new_host_key success
+    class _FakeTransport:
+        def __init__(self):
+            self.keepalive = None
+
+        def set_keepalive(self, sec):
+            self.keepalive = sec
+
+    class _FakeChannel:
+        def __init__(self, chunks):
+            self._chunks = list(chunks)
+            self.closed = False
+            self.sent = []
+            self.timeout = None
+
+        def settimeout(self, t):
+            self.timeout = t
+
+        def recv(self, _n):
+            if not self._chunks:
+                return b""
+            nxt = self._chunks.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+        def sendall(self, data):
+            self.sent.append(data)
+
+        def close(self):
+            self.closed = True
+
+    class _FakeSSHClient:
+        fail_msg = None
+        channel_chunks = [b"Welcome\nops@srv:~$ ", TimeoutError(), b"ERR boom\n", b""]
+
+        def __init__(self):
+            self.policy = None
+            self.transport = _FakeTransport()
+            self.closed = False
+
+        def load_system_host_keys(self):
+            pass
+
+        def set_missing_host_key_policy(self, policy):
+            self.policy = policy
+
+        def connect(self, **_kwargs):
+            if self.fail_msg:
+                raise RuntimeError(self.fail_msg)
+
+        def get_transport(self):
+            return self.transport
+
+        def invoke_shell(self, **_kwargs):
+            return _FakeChannel(self.channel_chunks)
+
+        def close(self):
+            self.closed = True
+
+    fake_paramiko = types.SimpleNamespace(
+        SSHClient=_FakeSSHClient,
+        AutoAddPolicy=lambda: "auto",
+        RejectPolicy=lambda: "reject",
+    )
+    monkeypatch.setattr(sm, "paramiko", fake_paramiko)
+    assert sm.is_paramiko_available() is True
+
+    _FakeSSHClient.fail_msg = "Server not found in known_hosts"
+    with pytest.raises(RuntimeError, match="known_hosts"):
+        sm._connect_paramiko("10.0.0.1", 22, "ops", "pw", trust_new_host_key=False)
+
+    _FakeSSHClient.fail_msg = "auth failed"
+    with pytest.raises(RuntimeError, match="auth failed"):
+        sm._connect_paramiko("10.0.0.1", 22, "ops", "pw", trust_new_host_key=True)
+
+    _FakeSSHClient.fail_msg = None
+    uid = 99988
+    with pytest.raises(ValueError, match="필터 설정"):
+        sm.start_terminal(uid, host="10.0.0.1", port=22, username="ops", password="pw", logging_enabled=True, log_mode="filter", filter_pattern="")
+
+    # Start terminal with fake channel and wait briefly for reader thread to finish
+    snap = sm.start_terminal(
+        uid,
+        host="10.0.0.1",
+        port=22,
+        username="ops",
+        password="pw",
+        trust_new_host_key=True,
+        logging_enabled=True,
+        log_mode="all",
+    )
+    assert "접속됨" in snap["status"] or "종료" in snap["status"]
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline:
+        cur = sm.get_terminal_snapshot(uid)
+        if not cur["connected"]:
+            break
+        time.sleep(0.05)
+    after = sm.get_terminal_snapshot(uid)
+    assert "Welcome" in after["output"] and "ERR boom" in after["output"]
+    assert sm.list_user_log_files(uid)
+
+    # Trigger mode with prompt & single-key echo & ctrl-c send
+    st = sm._get_state(uid)
+    fake_ch = _FakeChannel([])
+    with st.lock:
+        st.channel = fake_ch
+        st.recent_single_keys.append("x")
+        st.username = "ops"
+        st.login_banner_active = True
+    sm.update_logging_config(uid, logging_enabled=True, log_mode="trigger", filter_pattern="BOOM")
+    sm.process_remote_data(st, "ops@srv:~$ ", flush_partial=True)
+    sm.process_remote_data(st, "x", flush_partial=True)
+    sm.send_terminal_input(uid, raw_ctrl_c=True)
+    assert fake_ch.sent == [b"\x03"]
+    sm.clear_terminal_output(uid)
+    sm.stop_terminal(uid)
+

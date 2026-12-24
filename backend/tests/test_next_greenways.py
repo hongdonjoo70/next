@@ -180,3 +180,77 @@ def test_call_api_sends_matching_key(monkeypatch):
 
     asyncio.run(go())
     assert sent == ["dkey", "tkey", "pkey", "wkey"]
+
+
+def test_greenways_handler_live_key_shapes_photo_and_fallbacks(client, monkeypatch):
+    from app.ai_modules.next_greenways import handler as gw_handler
+
+    headers = _login(client, "gwhandler")
+
+    # _approx_shape without start coordinates
+    assert gw_handler._approx_shape({"id": "x"})["ok"] is False
+
+    # Sample shapes & sample photo
+    sh_sample = _run(client, headers, action="shapes").json()["result"]
+    assert sh_sample["total"] == 5 and sh_sample["done"] == 5
+    ph_sample = _run(client, headers, action="photo", id="sample-w1").json()["result"]
+    assert ph_sample["photo"] is None
+
+    # Fake key enabled: test get_courses success, real route shape, real photo, shapes warm_shapes
+    fake_course = {
+        "id": "course-1",
+        "type": "walk",
+        "route": "해파랑길",
+        "name": "해파랑길 1코스",
+        "region": "부산",
+        "sigun": "남구",
+        "km": 17.7,
+        "time": "6시간",
+        "level": "보통",
+        "cycle": "",
+        "themes": ["바다"],
+        "desc": "오륙도 출발",
+        "gpx": "https://example.com/1.gpx",
+        "start": [35.1, 129.1],
+    }
+    monkeypatch.setattr(public_api, "has_key", lambda *_a, **_kw: True)
+
+    async def ok_courses():
+        return [fake_course]
+
+    async def ok_shape(_route):
+        return {"ok": True, "line": [[35.1, 129.1]], "temporary": True}
+
+    async def ok_photo(_route):
+        return {"photo": "https://example.com/p.jpg", "retry": False}
+
+    warmed = []
+
+    async def fake_warm(walks):
+        warmed.append(len(walks))
+
+    monkeypatch.setattr(public_api, "get_courses", ok_courses)
+    monkeypatch.setattr(public_api, "get_shape", ok_shape)
+    monkeypatch.setattr(public_api, "route_photo", ok_photo)
+    monkeypatch.setattr(public_api, "cached_minis", lambda _w: {})
+    monkeypatch.setattr(public_api, "warm_shapes", fake_warm)
+
+    walks_live = _run(client, headers, action="walks").json()["result"]
+    assert walks_live["sample"] is False and walks_live["routes"][0]["id"] == "course-1"
+
+    rt_live = _run(client, headers, action="route", id="course-1").json()["result"]
+    assert rt_live["shape"]["ok"] is True and "temporary" not in rt_live["shape"]
+
+    ph_live = _run(client, headers, action="photo", id="course-1").json()["result"]
+    assert ph_live["photo"] == "https://example.com/p.jpg"
+
+    sh_live = _run(client, headers, action="shapes").json()["result"]
+    assert sh_live["total"] == 1 and sh_live["done"] == 0
+
+    # ApiError fallback on get_courses -> returns sample walks with note
+    async def fail_courses():
+        raise public_api.ApiError("upstream failed")
+
+    monkeypatch.setattr(public_api, "get_courses", fail_courses)
+    walks_fb = _run(client, headers, action="walks").json()["result"]
+    assert walks_fb["sample"] is True and "불러오지 못해서" in walks_fb["note"]

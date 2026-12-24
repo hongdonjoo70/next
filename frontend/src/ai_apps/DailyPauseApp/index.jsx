@@ -6,6 +6,7 @@ import SajuTab from './SajuTab';
 import WorkStyleTab from './WorkStyleTab';
 import TarotTab from './TarotTab';
 import GardenTab from './GardenTab';
+import HistoryView from './HistoryView';
 import { PotArt } from './GardenArt';
 
 // 오늘의 쉼표 전용 UI. 이 폴더 밖의 다른 AI 앱, pages/, context/ 는 참조하지 않습니다.
@@ -25,7 +26,13 @@ function initialTab() {
 
 export default function DailyPauseApp({ service }) {
   const [tab, setTab] = useState(initialTab);
+  const [showHistory, setShowHistory] = useState(false); // 지난 운세 달력 (§22). 탭을 늘리지 않고 탭 자리에 바꿔 보여 준다.
   const [fatalError, setFatalError] = useState(null);
+
+  const goTab = (key) => {
+    setShowHistory(false);
+    setTab(key);
+  };
 
   if (fatalError) {
     throw fatalError; // ServiceErrorBoundary가 이 앱 안에서만 격리 처리
@@ -83,7 +90,7 @@ export default function DailyPauseApp({ service }) {
           <button
             type="button"
             data-testid="daily-pause-minipot"
-            onClick={() => setTab('garden')}
+            onClick={() => goTab('garden')}
             title="쉼 화분으로 가기"
             className="flex shrink-0 flex-col items-center rounded-xl border border-slate-200 px-2 py-1 text-[11px] text-slate-500 transition hover:border-violet-300 hover:bg-violet-50"
           >
@@ -95,40 +102,58 @@ export default function DailyPauseApp({ service }) {
         )}
       </div>
 
-      <div role="tablist" className="flex gap-1 rounded-xl bg-slate-100 p-1 mb-6">
-        {TABS.map((t) => (
+      {showHistory ? (
+        <HistoryView run={run} onBack={() => setShowHistory(false)} />
+      ) : (
+        <div className="mb-2 flex justify-end">
           <button
-            key={t.key}
             type="button"
-            role="tab"
-            aria-selected={tab === t.key}
-            data-testid={`daily-pause-tab-${t.key}`}
-            onClick={() => setTab(t.key)}
-            // 휴대폰 폭에서는 탭 5개가 한 줄에 다 보이도록 글자를 줄이고, 긴 이름은 낱말 단위로 두 줄이 된다.
-            className={`flex-1 rounded-lg px-1 py-2 text-xs leading-tight font-medium transition sm:px-3 sm:text-sm ${
-              tab === t.key ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-            }`}
+            data-testid="daily-pause-history-open"
+            onClick={() => setShowHistory(true)}
+            className="rounded-full border border-slate-200 px-3 py-1 text-xs text-slate-600 transition hover:border-violet-300 hover:text-violet-700"
           >
-            {t.label}
+            📅 지난 운세
           </button>
-        ))}
-      </div>
+        </div>
+      )}
 
-      {/* 탭을 바꿔도 입력·진행 중인 테스트가 사라지지 않도록, 지우지 않고 숨기기만 합니다. */}
-      <div hidden={tab !== 'zodiac'}>
-        <ZodiacTab run={run} owner={owner} />
-      </div>
-      <div hidden={tab !== 'saju'}>
-        <SajuTab run={run} owner={owner} />
-      </div>
-      <div hidden={tab !== 'tarot'}>
-        <TarotTab run={run} active={tab === 'tarot'} />
-      </div>
-      <div hidden={tab !== 'test'}>
-        <WorkStyleTab run={run} active={tab === 'test'} />
-      </div>
-      <div hidden={tab !== 'garden'}>
-        <GardenTab garden={garden} run={run} onGarden={setGarden} active={tab === 'garden'} onGoTab={setTab} />
+      {/* 달력을 보는 동안에도 탭은 숨기기만 한다: 입력하던 생일이나 풀던 테스트가 사라지지 않게. */}
+      <div hidden={showHistory}>
+        <div role="tablist" className="flex gap-1 rounded-xl bg-slate-100 p-1 mb-6">
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              data-testid={`daily-pause-tab-${t.key}`}
+              onClick={() => setTab(t.key)}
+              // 휴대폰 폭에서는 탭 5개가 한 줄에 다 보이도록 글자를 줄이고, 긴 이름은 낱말 단위로 두 줄이 된다.
+              className={`flex-1 rounded-lg px-1 py-2 text-xs leading-tight font-medium transition sm:px-3 sm:text-sm ${
+                tab === t.key ? 'bg-white text-violet-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* 탭을 바꿔도 입력·진행 중인 테스트가 사라지지 않도록, 지우지 않고 숨기기만 합니다. */}
+        <div hidden={tab !== 'zodiac'}>
+          <ZodiacTab run={run} owner={owner} />
+        </div>
+        <div hidden={tab !== 'saju'}>
+          <SajuTab run={run} owner={owner} />
+        </div>
+        <div hidden={tab !== 'tarot'}>
+          <TarotTab run={run} active={tab === 'tarot'} />
+        </div>
+        <div hidden={tab !== 'test'}>
+          <WorkStyleTab run={run} active={tab === 'test'} />
+        </div>
+        <div hidden={tab !== 'garden'}>
+          <GardenTab garden={garden} run={run} onGarden={setGarden} active={tab === 'garden'} onGoTab={setTab} />
+        </div>
       </div>
     </div>
   );

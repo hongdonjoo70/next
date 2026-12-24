@@ -12,6 +12,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any, Callable, Literal, Optional, TypeVar, Union
+from urllib.parse import unquote
 
 from pydantic import BaseModel, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -45,7 +46,10 @@ except ImportError:  # 팀 포털: 같은 규칙의 복사본
     def redact(text: str, settings: Any = None) -> str:  # type: ignore[no-redef]
         """text 안의 설정 비밀 값과 '키=값' 형태의 값을 *** 로 바꿉니다."""
         if settings is not None:
-            for name in ("OPENAI_API_KEY", "DART_API_KEY", "DATA_GO_KR_API_KEY", "JWT_SECRET_KEY", "ADMIN_PASSWORD"):
+            for name in (
+                "OPENAI_API_KEY", "DART_API_KEY", "DATA_GO_KR_API_KEY", "PUBLIC_DATA_API_KEY",
+                "JWT_SECRET_KEY", "ADMIN_PASSWORD",
+            ):
                 value = getattr(settings, name, "") or ""
                 if len(value) >= 6:  # 너무 짧은 값은 일반 글자까지 지울 수 있어 제외
                     text = text.replace(value, "***")
@@ -66,6 +70,7 @@ class ServiceSettings(BaseSettings):
     OPENAI_JSON_STRATEGY: Literal["schema", "json_object", "prompt"] = "prompt"
     DART_API_KEY: str = ""
     DATA_GO_KR_API_KEY: str = ""
+    PUBLIC_DATA_API_KEY: str = ""  # 팀의 다른 서비스와 함께 쓰는 공공데이터포털 키. 위 값이 비었을 때 대신 씀
     EXTERNAL_DATA_MOCK_MODE: bool = False
 
 
@@ -78,6 +83,33 @@ def load_settings() -> Any:
 
     settings = get_settings()
     return settings if hasattr(settings, "EXTERNAL_DATA_MOCK_MODE") else ServiceSettings()
+
+
+def data_go_kr_key(settings: Any) -> str:
+    """공공데이터포털 키: 주식 전용 이름(DATA_GO_KR_API_KEY) → 팀 공용 이름(PUBLIC_DATA_API_KEY) 순서로 찾습니다.
+
+    포털은 같은 키를 '인코딩'(%2B 등이 든 모양)과 '디코딩' 두 가지로 줍니다. 요청할 때 httpx가 한 번 인코딩하므로
+    인코딩 키를 그대로 쓰면 두 번 인코딩돼 거절됩니다. 디코딩 키에는 %가 없으므로 %가 있을 때만 풀어 씁니다.
+    """
+    for name in ("DATA_GO_KR_API_KEY", "PUBLIC_DATA_API_KEY"):
+        key = (getattr(settings, name, "") or "").strip()
+        if key:
+            return unquote(key) if "%" in key else key
+    return ""
+
+
+# ---------- is_ai_busy: AI 제공처가 붐벼서 거절했는지 ----------
+def is_ai_busy(exc: BaseException) -> bool:
+    """호출 한도 초과나 일시적인 과부하로 거절됐으면 True. 키가 틀린 것 같은 진짜 오류는 False.
+
+    보통은 429(한도 초과)·503(과부하)이지만, 한도 초과를 403과 violation_code로 알리는 제공처도 있습니다
+    (rate_limit_rpm, concurrent_limit). 403 전체를 '붐빔'으로 보면 잘못된 키까지 가려지므로 코드를 확인합니다.
+    """
+    status = getattr(exc, "status_code", None)
+    if status in (429, 503):
+        return True
+    body = str(getattr(exc, "body", None) or "")
+    return status == 403 and ("rate_limit" in body or "concurrent_limit" in body)
 
 
 # ---------- JsonChat: AI에게 JSON 답을 받아 검사 ----------

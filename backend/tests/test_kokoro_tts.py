@@ -42,6 +42,8 @@ def fake_kokoro(tmp_path, monkeypatch):
 
     monkeypatch.setattr(kokoro_tts, "_load_engine", lambda: _FakeEngine())
     monkeypatch.setattr(kokoro_tts, "_japanese_to_phonemes", lambda text: f"<ja-phonemes:{text}>")
+    import sys, types
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", types.ModuleType("kokoro_onnx"))
     yield calls
     get_settings.cache_clear()
 
@@ -226,3 +228,70 @@ def test_ai_settings_screen_loads_and_saves_with_kokoro(client, fake_kokoro):
 
     bad = client.put("/api/ai-settings/me", json={"provider": "kokoro", "model": "x"}, headers=headers)
     assert bad.status_code == 422  # not allowed as the global (text) provider
+
+
+def test_kokoro_load_engine_and_japanese_g2p_shim(tmp_path, monkeypatch):
+    import builtins
+    import sys
+    import types
+
+    model = tmp_path / "m.onnx"
+    voices = tmp_path / "v.bin"
+    model.write_bytes(b"onnx")
+    voices.write_bytes(b"bin")
+    monkeypatch.setenv("KOKORO_MODEL_PATH", str(model))
+    monkeypatch.setenv("KOKORO_VOICES_PATH", str(voices))
+    get_settings.cache_clear()
+    kokoro_tts.reset_kokoro_engine()
+
+    created = []
+
+    class FakeKokoroCls:
+        def __init__(self, m, v):
+            created.append((m, v))
+
+    fake_mod = types.ModuleType("kokoro_onnx")
+    fake_mod.Kokoro = FakeKokoroCls
+    monkeypatch.setitem(sys.modules, "kokoro_onnx", fake_mod)
+
+    eng1 = kokoro_tts._load_engine()
+    eng2 = kokoro_tts._load_engine()
+    assert eng1 is eng2 and len(created) == 1
+    kokoro_tts.reset_kokoro_engine()
+
+    # Exercise _japanese_to_phonemes with mojimoji ImportError -> jaconv shim + fake misaki.ja.JAG2P
+    monkeypatch.setattr(kokoro_tts, "_ja_g2p", None)
+    monkeypatch.delitem(sys.modules, "mojimoji", raising=False)
+
+    fake_jaconv = types.ModuleType("jaconv")
+    fake_jaconv.z2h = lambda t, **_kw: t
+    fake_jaconv.h2z = lambda t, **_kw: t
+    monkeypatch.setitem(sys.modules, "jaconv", fake_jaconv)
+
+    fake_misaki = types.ModuleType("misaki")
+    fake_ja = types.ModuleType("misaki.ja")
+
+    class FakeJAG2P:
+        def __call__(self, text):
+            return (f"ph:{text}", None)
+
+    fake_ja.JAG2P = FakeJAG2P
+    fake_misaki.ja = fake_ja
+    monkeypatch.setitem(sys.modules, "misaki", fake_misaki)
+    monkeypatch.setitem(sys.modules, "misaki.ja", fake_ja)
+
+    real_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "mojimoji" and "mojimoji" not in sys.modules:
+            raise ImportError("no mojimoji")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    try:
+        assert kokoro_tts._japanese_to_phonemes("東京") == "ph:東京"
+        assert sys.modules["mojimoji"].zen_to_han("Ａ") == "Ａ"
+        assert sys.modules["mojimoji"].han_to_zen("A") == "A"
+    finally:
+        monkeypatch.setattr(kokoro_tts, "_ja_g2p", None)
+        get_settings.cache_clear()

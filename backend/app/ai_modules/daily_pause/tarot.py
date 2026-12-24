@@ -57,6 +57,13 @@ def draw(when: date | Period, user_id: int, topic: str, spread: str, picks: list
     return [Drawn(*deck[p], key, label) for p, (key, label) in zip(picks, slots)]
 
 
+def restore(cards: list[dict]) -> list[Drawn]:
+    """지난 기록(카드 번호·방향)을 다시 카드로 바꾼다 (§22). '오늘' 타로만 남기므로 자리는 오늘 자리다."""
+    slots = [ONE_POSITION] if len(cards) == 1 else list(POSITIONS)
+    by_number = {c.number: c for c in CARDS}
+    return [Drawn(by_number[c["number"]], bool(c["reversed"]), key, label) for c, (key, label) in zip(cards, slots)]
+
+
 def topic_label(topic: str, kind: PeriodKind) -> str:
     return WHOLE_TOPIC[kind] if topic == "today" and kind != "day" else TOPICS[topic]
 

@@ -856,3 +856,210 @@ async def test_generate_story_illustration_translates_korean_via_model_before_dr
     assert "giant colorful wooden toy box" in call_log[1][1]
     assert result["image_prompt"] == call_log[1][1]
     assert result["image_model"] == "gpt-image-2.5-flare"
+
+
+@pytest.mark.asyncio
+async def test_story_tree_ai_engine_non_mock_paths_and_guardrails(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from app.ai_modules.story_tree import ai_engine
+
+    # resolve_story_text_model & _extract_json_block & _split_rule_based variants
+    assert ai_engine.resolve_story_text_model(SimpleNamespace(provider="custom")) == "solar-open-100b"
+    assert ai_engine.resolve_story_text_model(SimpleNamespace(provider="openai", default_model="gpt-5")) == "gpt-5"
+    assert ai_engine._extract_json_block('```json\n{"a": 1}\n```') == {"a": 1}
+    assert ai_engine._extract_json_block('서문 {"a": 2} 후문') == {"a": 2}
+    assert ai_engine._extract_json_block("not-json") is None
+    assert ai_engine.summarize_line("") == "제목 없는 장면"
+    assert len(ai_engine._split_rule_based("첫 문장. 둘째 문장. 셋째 문장. 넷째 문장.", mode="auto")) == 2
+    assert len(ai_engine._split_rule_based("첫째 줄\n둘째 줄", mode="auto")) == 2
+    assert len(ai_engine._split_rule_based("문장 하나. 문장 둘.", mode="sentence")) == 2
+
+    class QueuedClient:
+        def __init__(self, responses):
+            self.provider = "openai"
+            self.default_model = "fake-model"
+            self._responses = list(responses)
+
+        async def chat_completion(self, **_kwargs):
+            nxt = self._responses.pop(0)
+            if isinstance(nxt, Exception):
+                raise nxt
+            return nxt
+
+    monkeypatch.setattr(ai_engine, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+
+    def use_queue(responses):
+        client = QueuedClient(responses)
+        monkeypatch.setattr(ai_engine, "get_openai_client", lambda: client)
+
+    # 1) split_story_text in AI mode (valid JSON & fallback on bad JSON)
+    use_queue([
+        json.dumps({"segments": [{"title": "장면 1", "story_text": "안개가 짙게 깔렸다."}]}),
+        "not valid json",
+    ])
+    ai_segs = await ai_engine.split_story_text("안개가 짙게 깔렸다.", mode="ai")
+    assert ai_segs == [{"title": "장면 1", "story_text": "안개가 짙게 깔렸다."}]
+    fb_segs = await ai_engine.split_story_text("첫 문단.\n\n둘째 문단.", mode="ai")
+    assert len(fb_segs) == 2
+
+    # 2) expand_single_sentence_guarded (can_expand=False, filtered duplicate, valid expansion, force short)
+    too_short = await ai_engine.expand_single_sentence_guarded("짧음", [], [], force_allow_reexpand=True)
+    assert too_short["can_expand"] is False
+
+    use_queue([
+        json.dumps({"can_expand": False, "reason": "이미 완결"}),
+        json.dumps({
+            "can_expand": True,
+            "expanded_text": "오래된 등대 문이 열렸다. 이미 쓰인 문장입니다. 차가운 바닷바람이 계단을 감쌌다.",
+        }),
+        "오래된 등대 문이 열렸다.",
+    ])
+    stop_res = await ai_engine.expand_single_sentence_guarded("오래된 등대 문이 열렸다.", [], [])
+    assert stop_res["can_expand"] is False and "이미 완결" in stop_res["reason"]
+
+    ok_res = await ai_engine.expand_single_sentence_guarded(
+        "오래된 등대 문이 열렸다.",
+        used_sentences=["이미 쓰인 문장입니다."],
+        current_round_seen=[],
+        sentence_note="녹슨 철문",
+    )
+    assert ok_res["can_expand"] is True
+    assert "이미 쓰인 문장입니다." not in ok_res["expanded_text"]
+    assert "차가운 바닷바람" in ok_res["expanded_text"]
+
+    same_res = await ai_engine.expand_single_sentence_guarded("오래된 등대 문이 열렸다.", [], [])
+    assert same_res["can_expand"] is False
+
+    # 3) generate_expanded_story, generate_modified_story, generate_modified_and_expanded_story
+    use_queue([
+        json.dumps({"title": "확장 제목", "story_text": "더 길어진 이야기 본문입니다."}),
+        "원문 그대로 확장된 텍스트",
+        json.dumps({"title": "변경 제목", "story_text": "분위기가 바뀐 이야기입니다."}),
+        "변경된 텍스트 폴백",
+        json.dumps({"title": "분기 확장", "story_text": "새 방향으로 펼쳐진 이야기입니다."}),
+        "분기 폴백 텍스트",
+    ])
+    assert (await ai_engine.generate_expanded_story("기본 본문", ["이전 맥락"]))["title"] == "확장 제목"
+    assert "원문 그대로" in (await ai_engine.generate_expanded_story("기본 본문", []))["story_text"]
+    assert (await ai_engine.generate_modified_story("기본 본문", ["이전"], "어둡게"))["title"] == "변경 제목"
+    assert "변경된 텍스트 폴백" in (await ai_engine.generate_modified_story("기본 본문", [], "밝게"))["story_text"]
+    assert (await ai_engine.generate_modified_and_expanded_story("기본 본문", ["이전"], "반전"))["title"] == "분기 확장"
+    assert "분기 폴백" in (await ai_engine.generate_modified_and_expanded_story("기본 본문", [], "반전"))["story_text"]
+
+    # 4) auto_expand_story_stages non-mock + duplicate filtering
+    use_queue([
+        json.dumps({"sentences": ["비 내리는 밤 등대에 도착했다.", "젖은 돌계단 위로 짠 바닷바람이 스쳤다."]}),
+        "불빛 너머로 누군가의 낮은 목소리가 들려왔다.",
+    ])
+    staged = await ai_engine.auto_expand_story_stages(
+        source_text="비 내리는 밤 등대에 도착했다. 비 내리는 밤 등대에 도착했다.",
+        location_info="영도 등대",
+        time_info="자정",
+        target_stages=2,
+    )
+    assert staged["removed_duplicates_count"] >= 2
+    assert len(staged["staged_sentences"]) == 3
+
+    # 5) translate_story_to_english_image_prompt strips stray Hangul and falls back on exception
+    use_queue([
+        "```text\nA misty lighthouse 등대 pier at midnight, cinematic storybook illustration.\n```",
+        RuntimeError("translation failed"),
+    ])
+    tr1 = await ai_engine.translate_story_to_english_image_prompt("등대", [{"text": "밤 바다"}])
+    assert "등대" not in tr1 and "lighthouse" in tr1
+
+    tr2 = await ai_engine.translate_story_to_english_image_prompt(
+        "등대", [{"text": "밤 바다 안개"}], custom_image_prompt="watercolor 1920s"
+    )
+    assert "lighthouse" in tr2 and "watercolor" in tr2
+
+    # 6) auto_expand_story_stages(target_stages=1) in mock and non-mock modes (JSON & plain text fallback)
+    monkeypatch.setattr(ai_engine, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=True))
+    m1 = await ai_engine.auto_expand_story_stages(
+        source_text="새벽 안개가 항구를 감쌌다.",
+        location_info="인천항",
+        time_info="새벽 5시",
+        related_info="오래된 배",
+        target_stages=1,
+    )
+    assert len(m1["staged_sentences"]) >= 2
+
+    monkeypatch.setattr(ai_engine, "get_settings", lambda: SimpleNamespace(OPENAI_MOCK_MODE=False))
+    use_queue([
+        json.dumps({"sentences": ["새벽 안개가 항구를 감쌌다.", "낡은 등불이 부두 끝에서 흔들렸다.", "선장의 발걸음이 가까워졌다."]}),
+        "갑판 위로 찬 바닷바람이 불어왔다. 멀리서 기적 소리가 울렸다.",
+    ])
+    nm1 = await ai_engine.auto_expand_story_stages(
+        source_text="새벽 안개가 항구를 감쌌다.",
+        location_info="인천항",
+        time_info="새벽 5시",
+        related_info="오래된 배",
+        project_references_context="참고 노트",
+        target_stages=1,
+    )
+    assert nm1["removed_duplicates_count"] >= 1
+    assert any("낡은 등불" in s["text"] for s in nm1["staged_sentences"])
+
+    nm1_plain = await ai_engine.auto_expand_story_stages(
+        source_text="새벽 안개가 항구를 감쌌다.",
+        target_stages=1,
+    )
+    assert any("찬 바닷바람" in s["text"] for s in nm1_plain["staged_sentences"])
+
+
+def test_story_tree_handler_edge_actions_and_expansion_lifecycle(client):
+    headers = _register_and_login(client, "story_edge_u", "story_edge_u@example.com")
+
+    # Empty action probe & unknown action
+    probe = client.post("/api/ai-apps/app-01/run", json={}, headers=headers)
+    assert probe.status_code == 200 and probe.json()["result"]["status"] == "ready"
+    assert client.post("/api/ai-apps/app-01/run", json={"action": "unknown_act"}, headers=headers).status_code == 400
+
+    # create_project with auto_expand=True
+    created = client.post(
+        "/api/ai-apps/app-01/run",
+        json={
+            "action": "create_project",
+            "title": "자동확장 동화",
+            "source_text": "깊은 숲속에 작은 오두막이 있었다.",
+            "segments": [{"title": "", "story_text": "깊은 숲속에 작은 오두막이 있었다."}],
+            "auto_expand": True,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 200
+    pid = created.json()["result"]["project"]["project_id"]
+    assert len(created.json()["result"]["nodes"]) >= 2
+
+    # get_project + 404 before auto_expand_story
+    assert client.post("/api/ai-apps/app-01/run", json={"action": "get_project", "project_id": pid}, headers=headers).status_code == 200
+    assert client.post("/api/ai-apps/app-01/run", json={"action": "regenerate_story_image", "project_id": pid}, headers=headers).status_code == 404
+    assert client.post("/api/ai-apps/app-01/run", json={"action": "apply_auto_expansion_to_base", "project_id": pid}, headers=headers).status_code == 404
+
+    # auto_expand_story -> regenerate_story_image(with expansion_id) -> apply_auto_expansion_to_base -> delete_project
+    exp = client.post(
+        "/api/ai-apps/app-01/run",
+        json={"action": "auto_expand_story", "project_id": pid, "target_stages": 1},
+        headers=headers,
+    )
+    assert exp.status_code == 200
+    exp_id = exp.json()["result"]["auto_expansion"]["expansion_id"]
+
+    regen = client.post(
+        "/api/ai-apps/app-01/run",
+        json={"action": "regenerate_story_image", "project_id": pid, "expansion_id": exp_id, "custom_image_prompt": "oil painting"},
+        headers=headers,
+    )
+    assert regen.status_code == 200
+
+    applied = client.post(
+        "/api/ai-apps/app-01/run",
+        json={"action": "apply_auto_expansion_to_base", "project_id": pid, "expansion_id": exp_id},
+        headers=headers,
+    )
+    assert applied.status_code == 200
+
+    deleted = client.post("/api/ai-apps/app-01/run", json={"action": "delete_project", "project_id": pid}, headers=headers)
+    assert deleted.status_code == 200 and deleted.json()["result"]["deleted_project_id"] == pid
+

@@ -3,10 +3,10 @@
 // 원래 Pickit app.js 의 규칙을 그대로 옮겼어요.
 // =========================================================
 
-import { TAGS, FOODS } from './data/food';
-import { MOVIE_TAGS, MOVIES } from './data/movie';
-import { BOOK_TAGS, BOOKS } from './data/book';
-import { TRAVEL_TAGS, TRAVELS } from './data/travel';
+import { TAGS, FOODS } from './data/food.js';
+import { MOVIE_TAGS, MOVIES } from './data/movie.js';
+import { BOOK_TAGS, BOOKS } from './data/book.js';
+import { TRAVEL_TAGS, TRAVELS } from './data/travel.js';
 
 // ---------- 주제 설정 (음식 · 영화 · 책 · 여행) ----------
 export const TOPICS = {
