@@ -28,8 +28,8 @@ export function readBackendEnv(): Record<string, string> {
 export function getAdminCredentials() {
   const env = readBackendEnv();
   return {
-    username: env.ADMIN_USERNAME || process.env.ADMIN_USERNAME || 'admin',
-    password: env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || '',
+    username: process.env.ADMIN_USERNAME || env.ADMIN_USERNAME || 'admin',
+    password: process.env.ADMIN_PASSWORD || env.ADMIN_PASSWORD || '',
   };
 }
 
@@ -79,10 +79,14 @@ export function resetTestDb() {
         '    sc.commit()',
         '    sc.close()',
         'uc_dir = os.path.join(os.path.dirname(sys.argv[1]), "test_user_cache_dbs")',
-        'for udb in glob.glob(os.path.join(uc_dir, "*.db*")):',
+        'for udb in glob.glob(os.path.join(uc_dir, "*.db")):',
         '    try:',
-        '        os.remove(udb)',
-        '    except OSError:',
+        '        uc = sqlite3.connect(udb, timeout=15.0)',
+        '        for (tbl,) in uc.execute("SELECT name FROM sqlite_master WHERE type=\'table\' AND name NOT LIKE \'sqlite_%\'").fetchall():',
+        '            uc.execute(f"DELETE FROM \\"{tbl}\\"")',
+        '        uc.commit()',
+        '        uc.close()',
+        '    except sqlite3.Error:',
         '        pass',
       ].join('\n'),
       dbPath,

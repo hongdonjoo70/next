@@ -104,6 +104,9 @@ export default defineConfig({
         OPENAI_MOCK_MODE: 'true',
         // app-03(주식 정보 30초 체크): DART·시세를 부르지 않고 고정 샘플 사용
         EXTERNAL_DATA_MOCK_MODE: 'true',
+        // next-buddytrip / next-greenways: 로컬 backend/.env의 실키로 외부 공공데이터 API를 호출하지 않도록 비움 (CI와 동일)
+        PUBLIC_DATA_API_KEY: '',
+        DATA_GO_KR_API_KEY: '',
         WEATHER_DEFAULT_CITY: '수원',
       },
     },
