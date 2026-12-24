@@ -7,7 +7,7 @@ const RULE_WORDS = { count: '개수', color: '색', rotate: '방향' };
 
 // 규칙 찾기 진행 화면. 본 게임의 정답 번호는 서버에만 있으므로, 여기서는 고른 보기와 걸린 시간만 모읍니다.
 // practice(연습)일 때만 문항에 정답이 들어 있어 바로 맞음·틀림을 알려 줍니다.
-export default function RuleGame({ game, practice = false, onFinish }) {
+export default function RuleGame({ game, practice = false, doneLabel, onFinish }) {
   const { items, config } = game;
   const explain = useCallback(
     (q, choice) => {
@@ -33,7 +33,7 @@ export default function RuleGame({ game, practice = false, onFinish }) {
           {index + 1} / {items.length}
         </span>
       </div>
-      <TimerBar ratio={ratio} />
+      {ratio !== null && <TimerBar ratio={ratio} />}
 
       <div data-testid="brain-check-rule-question" className="flex flex-wrap items-center justify-center gap-2 sm:gap-3">
         {q.sequence.map((t, i) => (
@@ -64,7 +64,7 @@ export default function RuleGame({ game, practice = false, onFinish }) {
         ))}
       </div>
 
-      <PracticeFeedback feedback={feedback} onNext={next} isLast={index + 1 >= items.length} />
+      <PracticeFeedback feedback={feedback} onNext={next} isLast={index + 1 >= items.length} doneLabel={doneLabel} />
     </div>
   );
 }

@@ -18,6 +18,8 @@ from xml.etree import ElementTree
 
 import httpx
 
+from ._compat import data_go_kr_key
+
 logger = logging.getLogger(__name__)
 
 DART_BASE = "https://opendart.fss.or.kr/api"
@@ -394,7 +396,7 @@ class DartProvider:
     async def daily_prices(self, stock_code: str, start: date, end: date) -> list[Price]:
         if not self._price_key:
             return []  # 시세 키가 없으면 차트·주가 대조만 빠지고 나머지 판정은 그대로 동작
-        # 공공데이터포털 키는 '디코딩(Decoding)' 키를 넣어야 합니다. httpx가 주소용 인코딩을 한 번 더 하기 때문.
+        # 키는 '디코딩(Decoding)' 모양이어야 합니다 (httpx가 주소용 인코딩을 함). 인코딩 키는 data_go_kr_key가 풀어 줍니다.
         # 1년 넘는 기간은 한 페이지(500건)를 넘을 수 있어 전체 건수만큼 페이지를 넘겨 받습니다.
         rows: list[dict] = []
         async with httpx.AsyncClient(timeout=self._timeout) as client:
@@ -588,4 +590,4 @@ class DartProvider:
 def get_provider(settings) -> DataProvider:
     if settings.EXTERNAL_DATA_MOCK_MODE:
         return FakeDartProvider()
-    return DartProvider(settings.DART_API_KEY, settings.DATA_GO_KR_API_KEY)
+    return DartProvider(settings.DART_API_KEY, data_go_kr_key(settings))

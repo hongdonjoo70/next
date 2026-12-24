@@ -818,6 +818,146 @@ test.describe('역량 게임 연습장 (brain-check)', () => {
     await expect(page.getByTestId('brain-check-history-item').first()).toBeInViewport(); // 목록 자리로 돌아옴
   });
 
+  test('틀린 문제 다시 풀기(규칙 찾기): 또 틀린 문제만 이어 풀고, 기록과 해설은 그대로다', async ({ page }) => {
+    const modes: string[] = [];
+    page.on('request', (r) => {
+      if (r.url().includes(`/api/ai-apps/${SLUG}/run`)) modes.push(r.postDataJSON()?.mode);
+    });
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      await page.getByTestId('brain-check-rule-option-0').click();
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    const score = await page.getByTestId('brain-check-score').innerText();
+    await page.getByTestId('brain-check-explain').click();
+    await expect(page.getByTestId('brain-check-explanation')).toBeVisible();
+
+    // 보기 섞기를 예측할 수 있게 난수를 0으로 고정합니다. 그러면 원래 k번 보기는 (k + 3) % 4번 자리로 갑니다.
+    await page.evaluate(() => {
+      Math.random = () => 0;
+    });
+    modes.length = 0;
+    const reviewed = page.waitForResponse((r) => r.request().postDataJSON()?.mode === 'review');
+    await page.getByTestId('brain-check-wrong-start').click();
+    const items: { answer: number }[] = (await (await reviewed).json()).result.items;
+    const right = (i: number) => (items[i].answer + 3) % 4;
+    const answer = async (i: number, total: number, option: number, correct: boolean) => {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i + 1} / ${total}`);
+      await page.getByTestId(`brain-check-rule-option-${option}`).click();
+      await expect(page.getByTestId('brain-check-practice-feedback')).toHaveAttribute('data-correct', String(correct));
+      await page.getByTestId('brain-check-practice-next').click();
+    };
+
+    // 첫 문제만 또 틀립니다.
+    await expect(page.getByTestId('brain-check-wrong-retry')).toContainText('점수에 들어가지 않아요');
+    await expect(page.getByTestId('brain-check-result')).toBeHidden();
+    await answer(0, items.length, (right(0) + 1) % 4, false);
+    for (let i = 1; i < items.length; i += 1) await answer(i, items.length, right(i), true);
+    await expect(page.getByTestId('brain-check-wrong-done')).toContainText(
+      `${items.length}문제 중 ${items.length - 1}문제를 맞혔어요`
+    );
+    await page.getByTestId('brain-check-wrong-again').click();
+    // 섞인 보기를 한 번 더 섞으므로 자리도 한 번 더 옮겨집니다.
+    await answer(0, 1, (right(0) + 3) % 4, true);
+    await expect(page.getByTestId('brain-check-wrong-done')).toContainText('틀렸던 문제를 맞혔어요!');
+    await expect(page.getByTestId('brain-check-wrong-again')).toHaveCount(0);
+
+    // 돌아오면 점수·해설·틀린 개수가 그대로이고, 서버에는 문제를 읽는 요청만 갔습니다.
+    await page.getByTestId('brain-check-wrong-back').click();
+    await expect(page.getByTestId('brain-check-score')).toHaveText(score);
+    await expect(page.getByTestId('brain-check-explanation')).toBeVisible();
+    await expect(page.getByTestId('brain-check-wrong-start')).toHaveText(`틀린 문제 다시 풀기 (${items.length})`);
+    await expect(page.getByTestId('brain-check-wrong-start')).toBeInViewport();
+    expect(modes).toEqual(['review']);
+
+    // 지난 기록에서 열어도 다시 풀 수 있고, 기록은 한 판뿐입니다.
+    await page.getByTestId('brain-check-home').click();
+    await page.getByTestId('brain-check-tab-history').click();
+    await expect(page.getByTestId('brain-check-history-item')).toHaveCount(1);
+    await page.getByTestId('brain-check-history-item').click();
+    // 문제를 불러오는 사이에 나가면, 늦게 온 응답이 다시 풀기 화면을 띄우지 않습니다.
+    await page.route('**/api/ai-apps/app-12/**', async (route) => {
+      if (route.request().postDataJSON()?.mode === 'review') await new Promise((done) => setTimeout(done, 1000));
+      await route.continue();
+    });
+    const late = page.waitForResponse((r) => r.request().postDataJSON()?.mode === 'review');
+    await page.getByTestId('brain-check-wrong-start').click();
+    await page.getByTestId('brain-check-home').click();
+    await late;
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId('brain-check-home-view')).toBeVisible();
+    await page.getByTestId('brain-check-history-item').click();
+    await page.getByTestId('brain-check-wrong-start').click();
+    await expect(page.getByTestId('brain-check-progress')).toHaveText(`1 / ${items.length}`);
+  });
+
+  test('틀린 문제 다시 풀기(도형 회전): 키보드로 답하고, 뒤로 가기는 결과로 돌아온다', async ({ page }) => {
+    await page.getByTestId(`service-icon-${SLUG}`).first().click();
+    await page.getByTestId('brain-check-game-rotation').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    for (let i = 1; i <= 20; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 20`);
+      await page.waitForTimeout(200); // 0.15초 미만이면 맞아도 틀린 문제가 되어, 정답 개수가 10개로 정해지지 않습니다
+      await page.keyboard.press('f');
+    }
+    // 뒤집힌 문항이 늘 10개라 전부 「같아요」로 답하면 10개를 틀립니다. 그 10개의 정답은 모두 「뒤집혔어요」(J)입니다.
+    await expect(page.getByTestId('brain-check-wrong-start')).toHaveText('틀린 문제 다시 풀기 (10)');
+    await page.getByTestId('brain-check-wrong-start').click();
+    await expect(page.getByTestId('brain-check-progress')).toHaveText('1 / 10');
+    await page.keyboard.press('f');
+    await expect(page.getByTestId('brain-check-practice-feedback')).toHaveAttribute('data-correct', 'false');
+    await expect(page.getByTestId('brain-check-rotation-restored')).toBeVisible();
+    await page.keyboard.press('Enter');
+
+    // 기록할 것이 없으므로 묻지 않고 결과로 돌아오고, 한 번 더 누르면 홈입니다.
+    await page.evaluate(() => window.history.back());
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-leave')).toHaveCount(0);
+    await expect(page.getByTestId('brain-check-wrong-start')).toBeInViewport();
+
+    // 다시 들어가면 처음부터입니다. 이번에는 모두 맞힙니다.
+    await page.getByTestId('brain-check-wrong-start').click();
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      await page.keyboard.press('j');
+      await expect(page.getByTestId('brain-check-practice-feedback')).toHaveAttribute('data-correct', 'true');
+      await page.keyboard.press('Enter');
+    }
+    await expect(page.getByTestId('brain-check-wrong-done')).toContainText('틀렸던 10문제를 모두 맞혔어요!');
+    await page.getByTestId('brain-check-wrong-back').click();
+    await page.evaluate(() => window.history.back());
+    await expect(page.getByTestId('brain-check-home-view')).toBeVisible();
+  });
+
+  test('모두 맞힌 판에는 틀린 문제 버튼이 없다', async ({ page }) => {
+    // 정답은 화면에 오지 않으므로, 제출 응답만 「모두 맞힘」으로 바꿔 화면을 확인합니다.
+    await page.route('**/api/ai-apps/app-12/**', async (route) => {
+      if (route.request().postDataJSON()?.mode !== 'submit') return route.continue();
+      const res = await route.fetch();
+      const body = await res.json();
+      body.result.items.forEach((it: { correct: boolean }) => {
+        it.correct = true;
+      });
+      return route.fulfill({ response: res, json: body });
+    });
+    await page.goto(`/apps/${SLUG}`);
+    await page.getByTestId('brain-check-game-rule').click();
+    await page.getByTestId('brain-check-start').click();
+    await page.getByTestId('brain-check-practice-skip').click();
+    for (let i = 1; i <= 10; i += 1) {
+      await expect(page.getByTestId('brain-check-progress')).toHaveText(`${i} / 10`);
+      await page.getByTestId('brain-check-rule-option-0').click();
+    }
+    await expect(page.getByTestId('brain-check-result')).toBeVisible();
+    await expect(page.getByTestId('brain-check-wrong-start')).toHaveCount(0);
+    await expect(page.getByTestId('brain-check-review-toggle')).toHaveCount(0);
+  });
+
   test('서비스 오류는 이 앱 안에서만 격리된다', async ({ page }) => {
     await page.route('**/api/ai-apps/app-12/**', (route) =>
       route.fulfill({

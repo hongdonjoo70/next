@@ -20,7 +20,7 @@ export function CellShape({ cells, size = 150, color = '#334155', testId }) {
 }
 
 // 도형 회전 판단 진행 화면. choice: 0 = 같아요(돌리기만 함), 1 = 뒤집혔어요(거울 모양).
-export default function RotationGame({ game, practice = false, onFinish }) {
+export default function RotationGame({ game, practice = false, doneLabel, onFinish }) {
   const { items, config } = game;
   const explain = useCallback((q, choice) => {
     const truth = q.mirrored ? '거울로 뒤집힌 모양이었어요' : '돌리기만 한 같은 모양이었어요';
@@ -52,7 +52,7 @@ export default function RotationGame({ game, practice = false, onFinish }) {
           {index + 1} / {items.length}
         </span>
       </div>
-      <TimerBar ratio={ratio} />
+      {ratio !== null && <TimerBar ratio={ratio} />}
 
       <div key={index} className="grid grid-cols-2 gap-4">
         <figure className="flex flex-col items-center gap-2 rounded-3xl border-2 border-slate-200 bg-slate-50 p-4">
@@ -80,7 +80,15 @@ export default function RotationGame({ game, practice = false, onFinish }) {
         ))}
       </div>
 
-      <PracticeFeedback feedback={feedback} onNext={next} isLast={index + 1 >= items.length} />
+      {feedback && q.restored && (
+        // 틀린 문제 다시 풀기에서만 옵니다. 말로만 「뒤집혔다」고 하면 와닿지 않아, 되돌린 그림을 기준과 견주게 합니다.
+        <figure data-testid="brain-check-rotation-restored" className="flex flex-col items-center gap-1 text-xs font-semibold text-slate-500">
+          <CellShape cells={q.restored} size={96} color="#4f46e5" />
+          <figcaption>비교를 되돌린 모습</figcaption>
+        </figure>
+      )}
+
+      <PracticeFeedback feedback={feedback} onNext={next} isLast={index + 1 >= items.length} doneLabel={doneLabel} />
     </div>
   );
 }

@@ -62,7 +62,8 @@ export default function StockCheckApp({ service }) {
         setFatalError(new Error(err.response?.data?.detail || '서비스 오류'));
         return;
       }
-      setError('입력값을 확인해 주세요. (1~4000자)');
+      // 429: AI 이용이 몰린 경우. 오류 화면으로 넘기지 않아 붙여 넣은 글이 그대로 남습니다.
+      setError(status === 429 ? err.response.data?.detail : '입력값을 확인해 주세요. (1~4000자)');
     } finally {
       setLoading(false);
     }

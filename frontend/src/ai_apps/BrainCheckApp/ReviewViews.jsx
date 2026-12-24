@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CellShape } from './RotationGame';
 import { Tile } from './Shapes';
 
@@ -89,24 +89,55 @@ function RotationReview({ item }) {
   );
 }
 
-export function ReviewSection({ result, run }) {
+export function ReviewSection({ result, run, onWrongRetry }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const wrong = result.items.filter((it) => !it.correct).length;
   if (!REVIEW_GAMES.includes(result.game) || wrong === 0) return null;
 
-  const toggle = async () => {
-    setOpen(!open);
-    if (open || data) return; // 한 번 불러온 문제는 다시 부르지 않습니다
+  // 보기와 다시 풀기가 같은 자료를 씁니다. 한 번 불러온 문제는 다시 부르지 않습니다.
+  const load = async () => {
+    if (data) return data;
     setError('');
+    setLoading(true);
     const { result: r, error: err } = await run({ mode: 'review', session_id: result.session_id });
+    setLoading(false);
     if (r) setData(r);
     else if (err) setError(err);
+    return r;
+  };
+
+  const toggle = () => {
+    setOpen(!open);
+    if (!open && !loading) load();
+  };
+
+  const retryWrong = async () => {
+    const r = await load();
+    if (r && mounted.current) onWrongRetry(r); // 불러오는 사이 홈으로 나갔으면 화면을 바꾸지 않습니다
   };
 
   return (
-    <section>
+    <section data-testid="brain-check-review" className="space-y-3">
+      {/* 정답을 보기 전에 먼저 풀어 보는 편이 연습이 되므로 다시 풀기를 위에 둡니다. */}
+      <button
+        type="button"
+        data-testid="brain-check-wrong-start"
+        onClick={retryWrong}
+        disabled={loading}
+        className="w-full rounded-xl border border-indigo-300 bg-indigo-50 py-3 text-sm font-semibold text-indigo-700 disabled:opacity-50"
+      >
+        틀린 문제 다시 풀기 ({wrong})
+      </button>
       <button
         type="button"
         data-testid="brain-check-review-toggle"
@@ -116,10 +147,10 @@ export function ReviewSection({ result, run }) {
       >
         {open ? '틀린 문제 접기' : `틀린 문제 보기 (${wrong})`}
       </button>
-      {open && error && <p className="mt-2 text-sm text-rose-600">{error}</p>}
-      {open && !error && !data && <p className="mt-3 text-center text-sm text-slate-500">불러오는 중…</p>}
+      {error && <p className="text-sm text-rose-600">{error}</p>}
+      {open && !error && !data && <p className="text-center text-sm text-slate-500">불러오는 중…</p>}
       {open && data && (
-        <ol className="mt-3 space-y-3">
+        <ol className="space-y-3">
           {data.items.map((it) => (
             <li
               key={it.index}

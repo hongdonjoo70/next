@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.ai_modules.stock_check import MODULE, rules, team_entry
+from app.ai_modules.stock_check import MODULE, _compat, handler, providers, rules, team_entry
 from app.ai_modules.stock_check.models import (
     StockCheckCorp,
     StockCheckPrice,
@@ -28,6 +28,7 @@ from app.ai_modules.stock_check.models import (
     StockCheckResult,
     StockCheckSimHabit,
 )
+from app.ai_modules.stock_check.schema import SplitClaim, SplitResult
 from app.db.database import SessionLocal
 
 # 외부 공개 자료(DART·시세)는 고정 샘플을 씁니다. 개발 포털은 conftest가 켜지만, 팀 포털 conftest에는 없어 여기서도 켬.
@@ -233,6 +234,134 @@ def test_price_claims_are_compared_with_closes(client):
     evidence = result["claims"][2]["evidence"]
     assert evidence["url"] is None
     assert evidence["value"] == "실제 -4.0% (2026-11-27 종가 12,000원)"
+
+
+def _split_claim(text: str, **fields) -> SplitClaim:
+    empty = dict.fromkeys(SplitClaim.model_fields)
+    return SplitClaim(**{**empty, "text": text, "kind": "실적", "stock_name": "한빛전자", "year": 2025, **fields})
+
+
+def test_korean_digit_units_are_read():
+    """"5천억"을 5원으로 읽으면 맞는 주장이 '불일치'가 됩니다."""
+    for text, won in (
+        ("5천억", 5e11), ("1조 2천억", 1.2e12), ("3백억", 3e10), ("5십억", 5e9),
+        ("5,000억", 5e11), ("1.2조", 1.2e12), ("300조원", 3e14), ("3천만", 3e7), ("50만", 5e5),
+    ):
+        assert rules.parse_amount_krw(text) == pytest.approx(won), text
+
+
+def test_unchecked_parts_finds_only_what_nobody_compared():
+    both = "한빛전자 2025년 매출 5천억, 영업이익 1,000억"
+    sales = _split_claim(both, metric="매출액", amount_text="5,000억")
+    profit = _split_claim(both, metric="영업이익", amount_text="1,000억")
+    assert rules.unchecked_parts(sales, [sales]) == ["영업이익", "1,000억"]
+    # AI가 주장은 나눴지만 문장을 통째로 되풀이한 경우: 영업이익은 다른 줄에서 판정되므로 남은 것이 없음
+    assert rules.unchecked_parts(sales, [sales, profit]) == []
+
+    # 증감률·전환은 금액보다 먼저 대조되므로, 함께 적힌 금액은 대조하지 못한 것
+    growth = _split_claim("2025년 매출 1조 2,000억으로 2배 증가", metric="매출액", amount_text="1조 2,000억", growth_pct=100)
+    assert rules.unchecked_parts(growth, [growth]) == ["1조 2,000억"]
+    turn = _split_claim("2025년 매출 5,000억, 흑자 전환", metric="매출액", amount_text="5,000억")
+    assert rules.unchecked_parts(turn, [turn]) == ["흑자전환"]
+    # 연도·분기 숫자나 이익률이라는 낱말은 실적 숫자로 세지 않음
+    plain = _split_claim("2025년 3분기 매출 1,500억 원, 영업이익률 개선", metric="매출액", amount_text="1,500억")
+    assert rules.unchecked_parts(plain, [plain]) == []
+
+
+def test_bundled_financial_claim_is_never_marked_as_match(client, monkeypatch):
+    """매출만 맞고 영업이익은 틀린 글이 '일치'로 나오던 문제 (2026-12-23 배포본에서 발견). 실제 영업이익은 400억."""
+    text = "한빛전자 2025년 매출 5,000억, 영업이익 1,000억 달성"
+    sales = _split_claim(text, metric="매출액", amount_text="5,000억")
+    monkeypatch.setattr(handler, "fake_split", lambda _messages: SplitResult(claims=[sales]))
+    result = _check(client, text)
+    claim = result["claims"][0]
+    assert claim["grade"] == "맥락 누락"
+    assert "영업이익, 1,000억" in claim["evidence"]["source"]
+    assert result["summary"]["level"] != "low"  # 요약 카드가 '어긋난 점 없음'이라고 하지 않음
+
+    # 숫자마다 나뉘어 오면 매출은 일치, 영업이익은 불일치로 따로 판정
+    split = [
+        _split_claim("한빛전자 2025년 매출 5,000억", metric="매출액", amount_text="5,000억"),
+        _split_claim("한빛전자 2025년 영업이익 1,000억 달성", metric="영업이익", amount_text="1,000억"),
+    ]
+    monkeypatch.setattr(handler, "fake_split", lambda _messages: SplitResult(claims=split))
+    result = _check(client, text + "!")  # 글이 같으면 저장된 결과를 재사용하므로 한 글자 바꿈
+    assert [c["grade"] for c in result["claims"]] == ["일치", "불일치"]
+    assert result["summary"]["level"] == "high"
+
+
+class _AIError(Exception):
+    def __init__(self, status_code: int, body=None):
+        super().__init__("제공처 원문 secret-detail")
+        self.status_code, self.body = status_code, body
+
+
+_CONCURRENT = {"error": "security_policy_blocked", "violation_code": "concurrent_limit"}
+
+
+def _raises(exc: Exception):
+    def fake(*_args, **_kwargs):
+        raise exc
+
+    return fake
+
+
+def test_price_key_accepts_both_names_and_both_shapes(monkeypatch):
+    """시세 키는 주식 전용 이름이 먼저, 비었으면 팀 공용 이름. 인코딩 키는 풀어서 씀."""
+    key = _compat.data_go_kr_key
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY="mine", PUBLIC_DATA_API_KEY="shared")) == "mine"
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY=" ", PUBLIC_DATA_API_KEY="shared")) == "shared"
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY="")) == ""  # 공용 이름이 없는 설정에서도 오류 없이
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY="", PUBLIC_DATA_API_KEY="a%2Bb%2Fc%3D%3D")) == "a+b/c=="
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY="a+b/c==")) == "a+b/c=="
+
+    # 팀 포털에서 쓰는 설정이 환경 변수의 공용 이름을 실제로 읽고, 시세 조회까지 전달되는지
+    monkeypatch.setenv("DATA_GO_KR_API_KEY", "")
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", "shared%3D")
+    monkeypatch.setenv("DART_API_KEY", "dart-test")
+    monkeypatch.setenv("EXTERNAL_DATA_MOCK_MODE", "false")
+    assert providers.get_provider(_compat.ServiceSettings())._price_key == "shared="
+
+
+def test_ai_busy_is_told_apart_from_real_errors():
+    assert _compat.is_ai_busy(_AIError(429)) and _compat.is_ai_busy(_AIError(503))
+    assert _compat.is_ai_busy(_AIError(403, _CONCURRENT))
+    assert not _compat.is_ai_busy(_AIError(403, {"error": "invalid_api_key"}))  # 잘못된 키는 '붐빔'으로 숨기지 않음
+    assert not _compat.is_ai_busy(RuntimeError("boom"))
+
+
+def test_busy_ai_returns_429_instead_of_502(client, monkeypatch):
+    """주장 나누기나 캡처 옮기기가 한도에 걸리면 '잠시 뒤 다시' 안내, 그 밖의 오류는 지금처럼 502."""
+    body = {"action": "check", "text": "한빛전자 2025년 매출 5,000억 (한도 테스트)"}
+    monkeypatch.setattr(handler, "fake_split", _raises(_AIError(403, _CONCURRENT)))
+    r = client.post(RUN_URL, headers=_headers(client), json=body)
+    assert r.status_code == 429
+    assert r.json()["detail"] == handler.AI_BUSY_MESSAGE  # 제공처 오류 원문은 싣지 않음
+
+    monkeypatch.setattr(handler, "fake_split", _raises(_AIError(401)))
+    r = client.post(RUN_URL, headers=_headers(client), json=body)
+    assert r.status_code == 502
+    assert "secret-detail" not in r.text
+
+    monkeypatch.setattr(_compat.JsonChat, "read_image_text", _raises(_AIError(429)))
+    image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    r = client.post(RUN_URL, headers=_headers(client), json={"action": "extract_text", "image_data_url": image})
+    assert r.status_code == 429
+
+
+def test_grades_survive_when_only_explanation_fails(client, monkeypatch):
+    """판정은 코드가 이미 끝냈으므로 설명 실패로 버리지 않음. 저장하지 않아 다음 체크에서 설명이 나옴."""
+    text = "한빛전자 2025년 매출 5,000억 (설명 실패 테스트)"
+    with monkeypatch.context() as m:
+        m.setattr(handler, "fake_explain", _raises(_AIError(403, _CONCURRENT)))
+        result = _check(client, text)
+    assert [c["grade"] for c in result["claims"]] == ["일치"]
+    assert not result["claims"][0]["explanation"]
+    assert result["notices"] == [handler.NO_EXPLANATION_NOTICE]
+    assert result["chart"] and result["summary"]
+
+    again = _check(client, text)
+    assert again["cached"] is False and again["claims"][0]["explanation"] and again["notices"] == []
 
 
 def test_future_price_claim_is_not_compared_with_past_closes(client):
