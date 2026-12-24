@@ -15,7 +15,7 @@ from typing import Optional
 from fastapi import HTTPException
 
 from . import rules
-from ._compat import ServiceContext, with_json_chat
+from ._compat import ServiceContext, is_ai_busy, with_json_chat
 from .charting import build_chart
 from .mock import fake_explain, fake_split
 from .models import StockCheckCorp, StockCheckMarketCap, StockCheckPrice, StockCheckResult
@@ -40,6 +40,9 @@ PRICE_REFRESH = timedelta(hours=6)  # 같은 종목 시세는 6시간 안에 다
 PRICE_HISTORY_DAYS = 400  # 달력 기준 약 13개월: 주봉 52주·월봉 12개월을 채우기 위해
 DISCLOSURE_DAYS = 365  # 공시는 1년 치를 봅니다. 90일 안은 '최근', 그 밖은 오래된 소식 (rules.RECENT_DISCLOSURE_DAYS)
 REPORT_LABEL = {"연간": "사업보고서", "1분기": "1분기보고서", "반기": "반기보고서", "3분기": "3분기보고서"}
+
+AI_BUSY_MESSAGE = "지금 AI 이용이 몰려 처리하지 못했습니다. 10초쯤 뒤에 다시 눌러 주세요. 입력한 내용은 그대로 있습니다."
+NO_EXPLANATION_NOTICE = "AI 설명을 만들지 못해 판정과 근거만 보여 드립니다. 잠시 뒤 다시 체크하면 설명도 함께 나옵니다."
 
 logger = logging.getLogger(__name__)
 _FAILED = object()  # 외부 조회 실패 표시 (None은 '자료 없음'이라 구분이 필요함)
@@ -334,6 +337,23 @@ def _flag_unchecked(claim: SplitClaim, claims: list[SplitClaim], graded: ClaimRe
 
 
 async def run(req: StockCheckRequest, ctx: ServiceContext):
+    """요청 처리 입구. AI 제공처가 붐벼서 거절한 경우만 429(잠시 뒤 다시) 안내로 바꿉니다.
+
+    왜 502로 두지 않나: 502는 오류 화면으로 바뀌면서 붙여 넣은 글이 사라집니다. 429는 화면이 안내 문구만 띄웁니다.
+    왜 자동으로 다시 부르지 않나: 한도에 걸린 채 반복해서 부르면 제공처가 차단 시간을 늘립니다.
+    """
+    try:
+        return await _run(req, ctx)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if not is_ai_busy(exc):
+            raise
+        logger.warning("stock-check: AI 호출 한도 (%s, HTTP %s)", type(exc).__name__, getattr(exc, "status_code", None))
+        raise HTTPException(status_code=429, detail=AI_BUSY_MESSAGE) from None
+
+
+async def _run(req: StockCheckRequest, ctx: ServiceContext):
     """action 값으로 기능을 나눕니다: check(글 판정) / extract_text(캡처 글자 옮기기) / report(내 습관)
     / quiz_next·quiz_answer(결과 예상) / sim_start·sim_decide(모의 투자 대응) / trade_*(실전 매매)."""
     ctx = with_json_chat(ctx)  # AI 호출을 두 환경 공통 경로(_compat.JsonChat)로 통일
@@ -424,10 +444,17 @@ async def _check(req: CheckRequest, ctx: ServiceContext) -> StockCheckResponse:
             {"index": i, "text": c.text, "grade": c.grade, "evidence": c.evidence.model_dump() if c.evidence else None}
             for i, c in enumerate(claims)
         ]
-        explained = await ctx.openai.chat_json(explain_messages(items), Explanations, mock=fake_explain)
-        for item in explained.items:
-            if 0 <= item.index < len(claims):
-                claims[item.index].explanation = item.explanation
+        try:
+            explained = await ctx.openai.chat_json(explain_messages(items), Explanations, mock=fake_explain)
+        except Exception as exc:  # noqa: BLE001 - 판정은 이미 코드가 끝냈으므로 설명 때문에 결과를 버리지 않음
+            logger.warning(
+                "stock-check: 판정 설명 생성 실패 (%s, HTTP %s)", type(exc).__name__, getattr(exc, "status_code", None)
+            )
+            notices.append(NO_EXPLANATION_NOTICE)  # 안내가 있으면 저장하지 않으므로 다음 체크 때 설명을 다시 만듦
+        else:
+            for item in explained.items:
+                if 0 <= item.index < len(claims):
+                    claims[item.index].explanation = item.explanation
 
     # 5) [코드] 위험 신호와 차트. 종목을 모르거나 공시 조회가 실패하면 '공시 없음'을 판단하지 않습니다(None).
     #    (조회 실패를 '공시 없음'으로 보면 근거 없는 위험 신호가 뜹니다)

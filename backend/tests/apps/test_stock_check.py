@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.ai_modules.stock_check import MODULE, handler, rules, team_entry
+from app.ai_modules.stock_check import MODULE, _compat, handler, providers, rules, team_entry
 from app.ai_modules.stock_check.models import (
     StockCheckCorp,
     StockCheckPrice,
@@ -288,6 +288,80 @@ def test_bundled_financial_claim_is_never_marked_as_match(client, monkeypatch):
     result = _check(client, text + "!")  # 글이 같으면 저장된 결과를 재사용하므로 한 글자 바꿈
     assert [c["grade"] for c in result["claims"]] == ["일치", "불일치"]
     assert result["summary"]["level"] == "high"
+
+
+class _AIError(Exception):
+    def __init__(self, status_code: int, body=None):
+        super().__init__("제공처 원문 secret-detail")
+        self.status_code, self.body = status_code, body
+
+
+_CONCURRENT = {"error": "security_policy_blocked", "violation_code": "concurrent_limit"}
+
+
+def _raises(exc: Exception):
+    def fake(*_args, **_kwargs):
+        raise exc
+
+    return fake
+
+
+def test_price_key_accepts_both_names_and_both_shapes(monkeypatch):
+    """시세 키는 주식 전용 이름이 먼저, 비었으면 팀 공용 이름. 인코딩 키는 풀어서 씀."""
+    key = _compat.data_go_kr_key
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY="mine", PUBLIC_DATA_API_KEY="shared")) == "mine"
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY=" ", PUBLIC_DATA_API_KEY="shared")) == "shared"
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY="")) == ""  # 공용 이름이 없는 설정에서도 오류 없이
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY="", PUBLIC_DATA_API_KEY="a%2Bb%2Fc%3D%3D")) == "a+b/c=="
+    assert key(SimpleNamespace(DATA_GO_KR_API_KEY="a+b/c==")) == "a+b/c=="
+
+    # 팀 포털에서 쓰는 설정이 환경 변수의 공용 이름을 실제로 읽고, 시세 조회까지 전달되는지
+    monkeypatch.setenv("DATA_GO_KR_API_KEY", "")
+    monkeypatch.setenv("PUBLIC_DATA_API_KEY", "shared%3D")
+    monkeypatch.setenv("DART_API_KEY", "dart-test")
+    monkeypatch.setenv("EXTERNAL_DATA_MOCK_MODE", "false")
+    assert providers.get_provider(_compat.ServiceSettings())._price_key == "shared="
+
+
+def test_ai_busy_is_told_apart_from_real_errors():
+    assert _compat.is_ai_busy(_AIError(429)) and _compat.is_ai_busy(_AIError(503))
+    assert _compat.is_ai_busy(_AIError(403, _CONCURRENT))
+    assert not _compat.is_ai_busy(_AIError(403, {"error": "invalid_api_key"}))  # 잘못된 키는 '붐빔'으로 숨기지 않음
+    assert not _compat.is_ai_busy(RuntimeError("boom"))
+
+
+def test_busy_ai_returns_429_instead_of_502(client, monkeypatch):
+    """주장 나누기나 캡처 옮기기가 한도에 걸리면 '잠시 뒤 다시' 안내, 그 밖의 오류는 지금처럼 502."""
+    body = {"action": "check", "text": "한빛전자 2025년 매출 5,000억 (한도 테스트)"}
+    monkeypatch.setattr(handler, "fake_split", _raises(_AIError(403, _CONCURRENT)))
+    r = client.post(RUN_URL, headers=_headers(client), json=body)
+    assert r.status_code == 429
+    assert r.json()["detail"] == handler.AI_BUSY_MESSAGE  # 제공처 오류 원문은 싣지 않음
+
+    monkeypatch.setattr(handler, "fake_split", _raises(_AIError(401)))
+    r = client.post(RUN_URL, headers=_headers(client), json=body)
+    assert r.status_code == 502
+    assert "secret-detail" not in r.text
+
+    monkeypatch.setattr(_compat.JsonChat, "read_image_text", _raises(_AIError(429)))
+    image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    r = client.post(RUN_URL, headers=_headers(client), json={"action": "extract_text", "image_data_url": image})
+    assert r.status_code == 429
+
+
+def test_grades_survive_when_only_explanation_fails(client, monkeypatch):
+    """판정은 코드가 이미 끝냈으므로 설명 실패로 버리지 않음. 저장하지 않아 다음 체크에서 설명이 나옴."""
+    text = "한빛전자 2025년 매출 5,000억 (설명 실패 테스트)"
+    with monkeypatch.context() as m:
+        m.setattr(handler, "fake_explain", _raises(_AIError(403, _CONCURRENT)))
+        result = _check(client, text)
+    assert [c["grade"] for c in result["claims"]] == ["일치"]
+    assert not result["claims"][0]["explanation"]
+    assert result["notices"] == [handler.NO_EXPLANATION_NOTICE]
+    assert result["chart"] and result["summary"]
+
+    again = _check(client, text)
+    assert again["cached"] is False and again["claims"][0]["explanation"] and again["notices"] == []
 
 
 def test_future_price_claim_is_not_compared_with_past_closes(client):

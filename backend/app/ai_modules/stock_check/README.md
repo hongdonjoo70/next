@@ -54,7 +54,8 @@
 | 키 | 뜻 | 기본값 |
 | :--- | :--- | :--- |
 | `DART_API_KEY` | opendart.fss.or.kr 인증키 (공시·재무) | 빈 값 |
-| `DATA_GO_KR_API_KEY` | 공공데이터포털 서비스키 (금융위 주식 시세) | 빈 값 |
+| `DATA_GO_KR_API_KEY` | 공공데이터포털 서비스키 (금융위 주식 시세). 인코딩·디코딩 키 모두 가능 | 빈 값 |
+| `PUBLIC_DATA_API_KEY` | 위 값이 비었을 때 대신 쓰는 팀 공용 키. 키 주인 계정에 「금융위원회_주식시세정보」 활용신청이 있어야 함 | 빈 값 |
 | `EXTERNAL_DATA_MOCK_MODE` | `true`면 외부 조회 대신 고정 샘플 사용 (테스트용) | `false` |
 | `OPENAI_JSON_STRATEGY` | AI JSON 받는 방식: `prompt`(지시문) 또는 `json_object`(제공자가 지원할 때) | `prompt` |
 
